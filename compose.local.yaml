@@ -65,6 +65,9 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      # environment가 env_file(.env)보다 우선 — 로컬 모드는 .env의 원격
+      # DATABASE_URL을 무시하고 반드시 로컬 postgres를 바라본다.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-score}:${POSTGRES_PASSWORD:-score-demo-local-pw}@postgres:5432/${POSTGRES_DB:-scoredemo}
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-score-demo}
       S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-score-demo-local-secret}

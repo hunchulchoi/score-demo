@@ -21,8 +21,11 @@ if [ "${1:-}" = "--up" ]; then
   $COMPOSE up --build -d
 fi
 
-# --- 모드 판별: 로컬 minio 컨테이너가 있으면 로컬, 아니면 원격(.env) ---
-MINIO_CID=$($COMPOSE ps -q minio 2>/dev/null || true)
+# --- 모드 판별: 로컬 스택 컨테이너가 살아 있으면 로컬, 아니면 원격(.env) ---
+# 컨테이너 이름으로 직접 탐지한다 — `docker compose ps`는 기본 compose 파일만
+# 보기 때문에 compose.local로 띄운 서비스를 놓치고 원격으로 새는 사고가 있었다.
+MINIO_CID=$(docker ps -q --filter "name=^score-demo-minio-" | head -1 || true)
+PG_CID=$(docker ps -q --filter "name=^score-demo-postgres-" | head -1 || true)
 if [ -n "$MINIO_CID" ]; then
   NET=$(docker inspect "$MINIO_CID" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')
   MC_ENDPOINT="http://minio:9000"
@@ -31,6 +34,7 @@ if [ -n "$MINIO_CID" ]; then
   S3_KEY="${MINIO_ROOT_USER:-score-demo}"
   S3_SECRET="${MINIO_ROOT_PASSWORD:-score-demo-local-secret}"
   MODE="local"
+  COMPOSE="docker compose -f compose.yaml -f compose.local.yaml"
 else
   MC_ENDPOINT="${S3_ENDPOINT:?원격 모드: .env에 S3_ENDPOINT 필요}"
   MC_NET=""
@@ -49,10 +53,13 @@ mcsh() {
 }
 
 psqlc() {
-  if [ -n "${DATABASE_URL:-}" ]; then
-    docker run --rm postgres:17-alpine psql "$DATABASE_URL" "$@"
+  # 재시작 검증 후에는 컨테이너 ID가 바뀌므로 호출마다 재해석한다
+  local cid
+  cid=$(docker ps -q --filter "name=^score-demo-postgres-" | head -1 || true)
+  if [ -n "$cid" ]; then
+    docker exec -i "$cid" psql -U "${POSTGRES_USER:-score}" -d "${POSTGRES_DB:-scoredemo}" "$@"
   else
-    $COMPOSE exec -T postgres psql -U "${POSTGRES_USER:-score}" -d "${POSTGRES_DB:-scoredemo}" "$@"
+    docker run --rm postgres:17-alpine psql "${DATABASE_URL:?원격 모드: .env에 DATABASE_URL 필요}" "$@"
   fi
 }
 
