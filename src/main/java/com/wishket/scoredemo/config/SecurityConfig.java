@@ -62,6 +62,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/login", "/actuator/health",
                                 "/actuator/health/**", "/actuator/info").permitAll()
+                        // M2-5 시연 화면의 정적 셸 — 데이터는 항상 /api/** 인가로 보호
+                        .requestMatchers("/", "/index.html", "/app.js",
+                                "/style.css", "/favicon.ico").permitAll()
                         // 로그아웃/me는 모든 인증 역할에 개방(OPERATOR도 로그아웃 가능)
                         .requestMatchers("/api/auth/**", "/api/me").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("OPERATOR")

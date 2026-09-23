@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCOREPDF 데모 — 디지털 악보 워터마킹 다운로드</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>SCOREPDF</h1>
+  <p class="banner">DEMO — 모든 데이터는 합성(synthetic)입니다. 실제 출판사 파일·실결제와 무관합니다.</p>
+  <div id="whoami" class="muted"></div>
+</header>
+
+<main>
+  <section id="login-view">
+    <h2>로그인</h2>
+    <form id="login-form">
+      <label>계정 <input id="username" autocomplete="username" required></label>
+      <label>비밀번호 <input id="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">로그인</button>
+    </form>
+    <p class="muted">데모 계정: buyer-a / buyer-b (구매자), operator (운영자)</p>
+    <p id="login-error" class="error"></p>
+  </section>
+
+  <section id="buyer-view" hidden>
+    <h2>내 주문</h2>
+    <div id="orders"></div>
+    <div id="order-detail"></div>
+  </section>
+
+  <section id="admin-view" hidden>
+    <h2>운영자 — 주문·사본·다운로드 시도 이력 (읽기 전용)</h2>
+    <div id="admin-orders"></div>
+    <div id="admin-detail"></div>
+  </section>
+</main>
+
+<template id="order-row">
+  <div class="card order-card">
+    <span class="order-title"></span>
+    <span class="badge"></span>
+    <button class="detail-btn">상세</button>
+  </div>
+</template>
+
+<script src="/app.js"></script>
+</body>
+</html>

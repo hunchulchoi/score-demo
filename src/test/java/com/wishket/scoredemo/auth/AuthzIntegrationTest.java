@@ -162,6 +162,9 @@ class AuthzIntegrationTest {
         var me = get("/api/me", cookie);
         assertThat(me.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(me.getBody()).containsEntry("username", "buyer-a");
+        // 역할 계약 — 프런트 분기가 roles: ["ROLE_*"]에 의존한다
+        assertThat((List<String>) me.getBody().get("roles"))
+                .containsExactly("ROLE_BUYER");
 
         var orders = get("/api/orders", cookie);
         assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -204,7 +207,7 @@ class AuthzIntegrationTest {
         assertThat(admin.getStatusCode()).isEqualTo(HttpStatus.OK);
         List<?> orders = (List<?>) admin.getBody().get("orders");
         var buyerIds = orders.stream()
-                .map(o -> ((Map<?, ?>) o).get("buyer_id").toString()).toList();
+                .map(o -> ((Map<?, ?>) o).get("buyerId").toString()).toList();
         assertThat(buyerIds).containsExactlyInAnyOrder("buyer-a", "buyer-b");
 
         // 운영자는 buyer 전용 경로에 접근 못함(역할 분리)
@@ -476,6 +479,105 @@ class AuthzIntegrationTest {
         h.add(HttpHeaders.COOKIE, cookie);
         h.setContentType(MediaType.APPLICATION_JSON);
         return h;
+    }
+
+    // ---- M2-5: 최소 시연 화면용 API + 정적 페이지 ----
+
+    @Test
+    void buyerOrderDetailShowsEntitlementWithoutObjectKeys() {
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        jdbc.update("INSERT INTO entitlement(order_item_id, status, expires_at, "
+                + "max_downloads, download_count) VALUES (?, 'active', "
+                + "now() + interval '7 days', 5, 2)", itemA);
+        jdbc.update("INSERT INTO watermarked_copy(order_item_id, product_id, "
+                + "asset_version, object_key, checksum, status) "
+                + "VALUES (?, 'prod-score-001', 1, 'secret-key.pdf', 'sha', 'ready')",
+                itemA);
+
+        var res = get("/api/orders/" + buyerAOrder, cookieA);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<?> items = (List<?>) res.getBody().get("items");
+        Map<?, ?> item = (Map<?, ?>) items.get(0);
+        Map<?, ?> ent = (Map<?, ?>) item.get("entitlement");
+        assertThat(ent.get("status")).isEqualTo("active");
+        assertThat(((Number) ent.get("maxDownloads")).intValue()).isEqualTo(5);
+        assertThat(((Number) ent.get("downloadCount")).intValue()).isEqualTo(2);
+        assertThat(((Number) ent.get("remainingDownloads")).intValue()).isEqualTo(3);
+        assertThat(ent.get("expiresAt")).isNotNull();
+        assertThat(item.get("copyStatus")).isEqualTo("ready");
+        // 원본·사본 객체 키는 응답에 노출되지 않는다
+        assertThat(res.getBody().toString()).doesNotContain("secret-key")
+                .doesNotContain("object_key").doesNotContain("originals/");
+        // 응답 확장 후에도 타인 주문 상세는 404로 통일된다
+        assertThat(get("/api/orders/" + buyerBOrder, cookieA).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void adminOrderDetailShowsAttemptsAndCopies() {
+        String op = login("operator", "operator-demo-pw");
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        Long ent = jdbc.queryForObject(
+                "INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                        + "VALUES (?, 'revoked', 5) RETURNING id", Long.class, itemA);
+        jdbc.update("INSERT INTO watermarked_copy(order_item_id, product_id, "
+                + "asset_version, object_key, checksum, status) "
+                + "VALUES (?, 'prod-score-001', 1, 'copies/x.pdf', 'sha', 'ready')",
+                itemA);
+        jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
+                + "VALUES (?, 'denied', 'ENTITLEMENT_REVOKED')", ent);
+        jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
+                + "VALUES (?, 'allowed', NULL)", ent);
+
+        var res = get("/api/admin/orders/" + buyerAOrder, op);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(res.getBody()).containsEntry("buyerId", "buyer-a")
+                .containsEntry("status", "paid");
+        List<?> items = (List<?>) res.getBody().get("items");
+        Map<?, ?> item = (Map<?, ?>) items.get(0);
+        Map<?, ?> entView = (Map<?, ?>) item.get("entitlement");
+        assertThat(entView.get("status")).isEqualTo("revoked");
+        Map<?, ?> copy = (Map<?, ?>) item.get("copy");
+        assertThat(copy.get("status")).isEqualTo("ready");
+        List<?> attempts = (List<?>) item.get("attempts");
+        assertThat(attempts).hasSize(2);
+        Map<?, ?> denied = (Map<?, ?>) attempts.get(0);
+        assertThat(denied.get("decision")).isEqualTo("denied");
+        assertThat(denied.get("reason")).isEqualTo("ENTITLEMENT_REVOKED");
+        assertThat(denied.get("attemptedAt")).isNotNull();
+        // 운영자 조회에도 객체 키는 노출하지 않는다
+        assertThat(res.getBody().toString()).doesNotContain("copies/x.pdf");
+
+        // 구매자·미인증·없는 주문 차단
+        assertThat(get("/api/admin/orders/" + buyerAOrder, cookieA).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(get("/api/admin/orders/" + buyerAOrder, null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/admin/orders/999999", op).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void demoPageIsServedWithoutAuthAndContainsNoObjectKeys() {
+        var res = rest().getForEntity("http://localhost:" + port + "/",
+                String.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(res.getBody()).contains("DEMO").contains("합성");
+        assertThat(res.getBody()).doesNotContain("score-demo-copies")
+                .doesNotContain("originals/");
+
+        // 정적 셸의 JS/CSS도 비인증으로 서빙된다(데이터는 /api/** 인가로 보호)
+        assertThat(rest().getForEntity("http://localhost:" + port + "/app.js",
+                String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(rest().getForEntity("http://localhost:" + port + "/style.css",
+                String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+        // 허용 목록 밖 경로는 여전히 인증이 필요하다
+        assertThat(rest().getForEntity("http://localhost:" + port + "/secret.txt",
+                String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     @Test
