@@ -161,14 +161,15 @@ public class DownloadService {
             obj = s3.getObject(GetObjectRequest.builder()
                     .bucket(storage.bucketCopies()).key(d.objectKey()).build());
         } catch (NoSuchKeyException e) {
-            log.warn("ready 사본의 객체 없음 order={} item={} key={}",
-                    orderId, orderItemId, d.objectKey());
+            // 스토리지 식별자는 로그에 남기지 않는다 — 조회는 항목 id로 추적
+            log.warn("ready 사본의 객체 없음 order={} item={}",
+                    orderId, orderItemId);
             return new OpenResult(denyDelivery(d.entitlementId(), "COPY_NOT_READY"),
                     null, null);
         } catch (SdkException e) {
             // MinIO/S3 장애 — 500 대신 거부 코드로 응답, 카운트 미소비
-            log.warn("사본 객체 조회 실패 order={} item={} key={}: {}",
-                    orderId, orderItemId, d.objectKey(), e.getMessage());
+            log.warn("사본 객체 조회 실패 order={} item={}: {}",
+                    orderId, orderItemId, e.getClass().getSimpleName());
             return new OpenResult(denyDelivery(d.entitlementId(), "STORAGE_ERROR"),
                     null, null);
         }

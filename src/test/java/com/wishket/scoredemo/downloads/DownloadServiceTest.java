@@ -419,6 +419,39 @@ class DownloadServiceTest {
     }
 
     @Test
+    void logsDoNotLeakObjectKey() {
+        // 저장소 식별자는 사용자 표면과 로그 양쪽에서 숨겨야 한다
+        long[] o = paidOrderWithEntitlement(5, 0);
+        when(copies.getOrCreate(anyLong())).thenReturn(
+                new CopyService.Copy(1, o[1], "prod", 1, "copies/secret-key.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+        // S3 장애 메시지에도 키가 포함될 수 있으므로 주입해 함께 확인한다
+        when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenThrow(software.amazon.awssdk.services.s3.model.S3Exception
+                        .builder().message("no key copies/secret-key.pdf")
+                        .statusCode(404).build());
+
+        var logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(DownloadService.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<
+                ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            service.open(o[0], o[1], "buyer-a");
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        for (var e : appender.list) {
+            assertThat(e.getFormattedMessage())
+                    .doesNotContain("copies/secret-key.pdf")
+                    .doesNotContain("score-demo-copies");
+        }
+    }
+
+    @Test
     void s3ErrorDeniedWithoutCount() {
         // MinIO 장애 등 NoSuchKeyException 외 오류 — 500이 아니라 거부, 카운트 미소비
         long[] o = paidOrderWithEntitlement(5, 0);

@@ -453,6 +453,8 @@ public class CopyService {
             s3.deleteObject(DeleteObjectRequest.builder()
                     .bucket(props.bucketCopies()).key(key).build());
         } catch (RuntimeException e) {
+            // 수동 정리에 실제 키가 필요하므로 운영 로그에만 남긴다 —
+            // 키는 응답·사용자 표면에 노출되지 않고, 키만으로 접근은 불가하다
             log.warn("고아 사본 객체 정리 실패(수동 정리 대상): {}", key);
         }
     }

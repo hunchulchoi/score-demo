@@ -160,8 +160,11 @@ async function loadAdminOrder(orderId) {
         : '사본 없음';
       const rows = (it.attempts || []).map((a) =>
         `<tr><td>${esc(a.attemptedAt)}</td><td>${esc(a.decision)}</td><td>${esc(a.reason || '')}</td></tr>`).join('');
+      const table = rows
+        ? `<table><tr><th>시각</th><th>결정</th><th>사유</th></tr>${rows}</table>`
+        : '<p class="muted">시도 이력 없음</p>';
       return `<div class="card"><b>${esc(it.productId)}</b> (item ${it.id})<br>${ent}<br>${copy}
-        ${rows ? `<table><tr><th>시각</th><th>결정</th><th>사유</th></tr>${rows}</table>` : '<p class="muted">시도 이력 없음</p>'}
+        ${table}
         </div>`;
     }).join('');
 }
