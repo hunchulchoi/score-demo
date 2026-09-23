@@ -27,7 +27,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * 미인증 거부, buyer-A가 buyer-B 주문·운영자 API 접근 거부(IDOR), operator 분리.
  */
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "score.experiments.enabled=true")
 @AutoConfigureTestRestTemplate
 class AuthzIntegrationTest {
 
@@ -333,6 +334,148 @@ class AuthzIntegrationTest {
                 "SELECT download_count FROM entitlement WHERE order_item_id = ?",
                 Integer.class, itemA);
         assertThat(count).isEqualTo(1);
+    }
+
+    @Test
+    void refundImmediatelyBlocksDownload() {
+        // M2-4: 환불 이벤트 다음 다운로드 요청부터 즉시 거부된다
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        String op = login("operator", "operator-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        jdbc.update("INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                + "VALUES (?, 'active', 5)", itemA);
+        org.mockito.Mockito.when(copies.getOrCreate(itemA)).thenReturn(
+                new com.wishket.scoredemo.copies.CopyService.Copy(
+                        1, itemA, "prod-score-001", 1, "copies/x.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+        byte[] pdf = "%PDF-live".getBytes();
+        org.mockito.Mockito.when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenReturn(new software.amazon.awssdk.core.ResponseInputStream<>(
+                        software.amazon.awssdk.services.s3.model.GetObjectResponse
+                                .builder().contentLength((long) pdf.length).build(),
+                        software.amazon.awssdk.http.AbortableInputStream.create(
+                                new java.io.ByteArrayInputStream(pdf))));
+
+        // 환불 전 — 다운로드 허용
+        var before = rest().exchange("http://localhost:" + port + "/api/orders/"
+                        + buyerAOrder + "/items/" + itemA + "/download",
+                HttpMethod.GET, new HttpEntity<>(cookieHeader(cookieA)), byte[].class);
+        assertThat(before.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // 운영자가 환불 이벤트 전송
+        var refund = postEvent(op, Map.of("eventId", "evt-refund-dl",
+                "type", "payment.cancelled", "orderId", buyerAOrder));
+        assertThat(refund.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(refund.getBody()).containsEntry("result", "applied")
+                .containsEntry("orderStatus", "refunded");
+
+        // 환불 후 — 다음 요청부터 즉시 403, 카운트도 더 차감되지 않는다
+        var after = get("/api/orders/" + buyerAOrder + "/items/" + itemA + "/download",
+                cookieA);
+        assertThat(after.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(after.getBody()).containsEntry("code", "ORDER_NOT_PAID");
+        Integer count = jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE order_item_id = ?",
+                Integer.class, itemA);
+        assertThat(count).isEqualTo(1);
+        // entitlement도 함께 회수됨 — 주문 상태와 이중으로 차단된다
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM entitlement WHERE order_item_id = ?",
+                String.class, itemA)).isEqualTo("revoked");
+    }
+
+    @Test
+    void presignExperimentIsOperatorOnly() {
+        // M2-4 선택 실험 엔드포인트 — 운영자만 접근, 구매자·미인증은 거부
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        String buyerCookie = login("buyer-a", "buyer-a-demo-pw");
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        var unauth = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        headers), Map.class);
+        assertThat(unauth.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        headers.add(HttpHeaders.COOKIE, buyerCookie);
+        var buyer = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        headers), Map.class);
+        assertThat(buyer.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // 운영자 — ready 사본 없으면 404
+        String op = login("operator", "operator-demo-pw");
+        var noCopy = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        cookieHeader(op)), Map.class);
+        assertThat(noCopy.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // ready 사본 + active entitlement이면 서명 URL + 만료 시각 반환
+        // (발급은 카운트 미소비)
+        jdbc.update("INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                + "VALUES (?, 'active', 5)", itemA);
+        jdbc.update("INSERT INTO watermarked_copy(order_item_id, product_id, "
+                + "asset_version, object_key, checksum, status) "
+                + "VALUES (?, 'prod-score-001', 1, 'copies/x.pdf', 'sha', 'ready')",
+                itemA);
+        var issued = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        cookieHeader(op)), Map.class);
+        assertThat(issued.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat((String) issued.getBody().get("url"))
+                .contains("copies/x.pdf").contains("X-Amz-Expires=60");
+        assertThat(issued.getBody().get("expiresAt")).isNotNull();
+        // URL 발급은 다운로드가 아니다 — 카운트·감사 모두 미소비
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM download_attempt", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE order_item_id = ?",
+                Integer.class, itemA)).isZero();
+    }
+
+    @Test
+    void presignRejectsRefundedOrInactiveOrder() {
+        // 실험 엔드포인트도 게이트 우회 통로가 되면 안 된다 —
+        // 환불된 주문·비활성 entitlement의 사본에는 URL을 발급하지 않는다
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        jdbc.update("INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                + "VALUES (?, 'revoked', 5)", itemA);
+        jdbc.update("INSERT INTO watermarked_copy(order_item_id, product_id, "
+                + "asset_version, object_key, checksum, status) "
+                + "VALUES (?, 'prod-score-001', 1, 'copies/x.pdf', 'sha', 'ready')",
+                itemA);
+        String op = login("operator", "operator-demo-pw");
+
+        // entitlement revoked → 403
+        var revoked = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        cookieHeader(op)), Map.class);
+        assertThat(revoked.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(revoked.getBody()).containsEntry("code", "ENTITLEMENT_INACTIVE");
+
+        // 주문 refunded → 403
+        jdbc.update("UPDATE orders SET status='refunded' WHERE id=?", buyerAOrder);
+        var refunded = rest().exchange("http://localhost:" + port
+                        + "/api/admin/experiments/presign", HttpMethod.POST,
+                new HttpEntity<>(Map.of("orderItemId", itemA, "ttlSeconds", 60),
+                        cookieHeader(op)), Map.class);
+        assertThat(refunded.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private HttpHeaders cookieHeader(String cookie) {
+        var h = new HttpHeaders();
+        h.add(HttpHeaders.COOKIE, cookie);
+        h.setContentType(MediaType.APPLICATION_JSON);
+        return h;
     }
 
     @Test

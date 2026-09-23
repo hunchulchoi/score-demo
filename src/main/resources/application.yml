@@ -41,6 +41,10 @@ score:
     # 만료 경계: false=expires_at 시각부터 거부, true=그 시각까지 허용
     # 재다운로드 규칙(코드 고정): 성공 전송 1회당 download_count 1회 소비(M2-3)
     expiry-inclusive: ${DOWNLOAD_EXPIRY_INCLUSIVE:false}
+  experiments:
+    # M2-4 presigned URL 실험 엔드포인트 — URL이 세션 밖에서도 동작하므로
+    # 기본 비활성. 실험할 환경에서만 SCORE_EXPERIMENTS_ENABLED=true로 opt-in
+    enabled: ${SCORE_EXPERIMENTS_ENABLED:false}
   storage:
     endpoint: ${S3_ENDPOINT:http://localhost:9000}
     region: ${S3_REGION:us-east-1}

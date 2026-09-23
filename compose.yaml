@@ -20,6 +20,8 @@ services:
       S3_BUCKET_ORIGINALS: ${S3_BUCKET_ORIGINALS:-score-demo-originals}
       S3_BUCKET_COPIES: ${S3_BUCKET_COPIES:-score-demo-copies}
       SEED_ENABLED: ${SEED_ENABLED:-true}
+      # M2-4 presigned 실험 엔드포인트 — 로컬 데모에서만 opt-in
+      SCORE_EXPERIMENTS_ENABLED: ${SCORE_EXPERIMENTS_ENABLED:-true}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
