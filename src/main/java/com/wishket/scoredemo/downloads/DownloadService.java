@@ -10,6 +10,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import com.wishket.scoredemo.copies.CopyService;
+import com.wishket.scoredemo.storage.StorageProperties;
+
+import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 /**
  * M2-2: 다운로드 요청 판정. 인증 주체의 소유권 → 주문 상태 → entitlement
@@ -25,27 +33,40 @@ public class DownloadService {
     private static final Logger log = LoggerFactory.getLogger(DownloadService.class);
 
     public record Decision(Kind kind, String code, Long entitlementId,
-                           Integer remainingDownloads, Instant expiresAt) {
+                           Integer remainingDownloads, Instant expiresAt,
+                           String objectKey) {
         public enum Kind {ALLOWED, DENIED, NOT_FOUND}
 
         static Decision notFound() {
-            return new Decision(Kind.NOT_FOUND, "NOT_FOUND", null, null, null);
+            return new Decision(Kind.NOT_FOUND, "NOT_FOUND", null, null, null,
+                    null);
         }
 
         static Decision denied(String code, Long entitlementId) {
-            return new Decision(Kind.DENIED, code, entitlementId, null, null);
+            return new Decision(Kind.DENIED, code, entitlementId, null, null,
+                    null);
         }
     }
 
+    /** 판정 결과 + 허용 시 열린 객체 스트림. stream이 null이 아니면 호출자가 닫는다. */
+    public record OpenResult(Decision decision,
+                             ResponseInputStream<GetObjectResponse> stream,
+                             Long contentLength) {}
+
     private final JdbcTemplate jdbc;
     private final CopyService copies;
+    private final S3Client s3;
+    private final StorageProperties storage;
     private final DownloadProperties props;
     private final Clock clock;
 
-    public DownloadService(JdbcTemplate jdbc, CopyService copies,
-                           DownloadProperties props, Clock clock) {
+    public DownloadService(JdbcTemplate jdbc, CopyService copies, S3Client s3,
+                           StorageProperties storage, DownloadProperties props,
+                           Clock clock) {
         this.jdbc = jdbc;
         this.copies = copies;
+        this.s3 = s3;
+        this.storage = storage;
         this.props = props;
         this.clock = clock;
     }
@@ -106,19 +127,100 @@ public class DownloadService {
             return deny(row, "DOWNLOAD_LIMIT_EXCEEDED", orderId, orderItemId);
         }
         // 사본이 없으면 여기서 생성을 시도한다 — 생성 중인 사본은 완료까지 대기
+        CopyService.Copy copy;
         try {
-            var copy = copies.getOrCreate(orderItemId);
-            if (copy == null || !"ready".equals(copy.status())) {
-                return deny(row, "COPY_NOT_READY", orderId, orderItemId);
-            }
+            copy = copies.getOrCreate(orderItemId);
         } catch (RuntimeException e) {
             log.warn("사본 준비 실패 order={} item={}", orderId, orderItemId);
             return deny(row, "COPY_NOT_READY", orderId, orderItemId);
         }
-        jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
-                + "VALUES (?, 'allowed', NULL)", entId);
+        if (copy == null || !"ready".equals(copy.status())) {
+            return deny(row, "COPY_NOT_READY", orderId, orderItemId);
+        }
+        // 'allowed' 감사는 open()에서 조건부 UPDATE 성공 후에만 기록한다 —
+        // 객체 없음·차감 경합으로 실제 전송이 거부된 요청이 허용으로 남지 않게
         return new Decision(Decision.Kind.ALLOWED, "ALLOWED", entId,
-                max - count, expiresAt);
+                max - count, expiresAt, copy.objectKey());
+    }
+
+    /**
+     * 판정 → private 객체 스트림 열기 → 카운트 차감 → 반환.
+     * 카운트는 응답 시작 시점에 조건부 UPDATE로 차감한다 —
+     * {@code status='active' AND download_count < max_downloads}를 만족하는
+     * 행만 갱신되므로 동시 요청이 maxDownloads를 초과하지 않는다.
+     * 차감 뒤 클라이언트가 중단해도 카운트는 소비된 것으로 간주한다(응답 시작 기준).
+     */
+    public OpenResult open(long orderId, long orderItemId, String buyerId) {
+        Decision d = evaluate(orderId, orderItemId, buyerId);
+        if (d.kind() != Decision.Kind.ALLOWED) {
+            return new OpenResult(d, null, null);
+        }
+        // 스트림을 먼저 연다 — 객체가 없으면 카운트를 소비하지 않고 거부
+        ResponseInputStream<GetObjectResponse> obj;
+        try {
+            obj = s3.getObject(GetObjectRequest.builder()
+                    .bucket(storage.bucketCopies()).key(d.objectKey()).build());
+        } catch (NoSuchKeyException e) {
+            log.warn("ready 사본의 객체 없음 order={} item={} key={}",
+                    orderId, orderItemId, d.objectKey());
+            return new OpenResult(denyDelivery(d.entitlementId(), "COPY_NOT_READY"),
+                    null, null);
+        } catch (SdkException e) {
+            // MinIO/S3 장애 — 500 대신 거부 코드로 응답, 카운트 미소비
+            log.warn("사본 객체 조회 실패 order={} item={} key={}: {}",
+                    orderId, orderItemId, d.objectKey(), e.getMessage());
+            return new OpenResult(denyDelivery(d.entitlementId(), "STORAGE_ERROR"),
+                    null, null);
+        }
+        // 조건부 차감 — entitlement 상태·횟수와 함께 주문의 paid 상태도
+        // 같은 UPDATE에서 재확인해 판정↔차감 사이의 환불/취소 경합을 막는다
+        int updated;
+        try {
+            updated = jdbc.update(
+                    "UPDATE entitlement e SET download_count = e.download_count + 1, "
+                            + "status = CASE WHEN e.download_count + 1 >= e.max_downloads "
+                            + "THEN 'exhausted' ELSE e.status END "
+                            + "FROM order_item oi, orders o "
+                            + "WHERE e.id = ? AND e.status = 'active' "
+                            + "AND e.download_count < e.max_downloads "
+                            + "AND oi.id = e.order_item_id AND o.id = oi.order_id "
+                            + "AND o.status = 'paid'",
+                    d.entitlementId());
+        } catch (RuntimeException e) {
+            // 차감 실패 시 열린 S3 스트림 누수 방지
+            closeQuietly(obj);
+            throw e;
+        }
+        if (updated == 0) {
+            // 판정과 차감 사이에 소진/회수/환불됨 — 재판정으로 실제 사유를 반환
+            closeQuietly(obj);
+            var fresh = evaluate(orderId, orderItemId, buyerId);
+            if (fresh.kind() == Decision.Kind.ALLOWED) {
+                // 상태가 즉시 원복된 드문 경합 — 열린 스트림 없이 허용하지 않는다
+                fresh = denyDelivery(d.entitlementId(), "DOWNLOAD_LIMIT_EXCEEDED");
+            }
+            return new OpenResult(fresh, null, null);
+        }
+        // 차감 성공 = 응답 시작 — 이제야 'allowed' 감사를 기록한다
+        jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
+                + "VALUES (?, 'allowed', NULL)", d.entitlementId());
+        return new OpenResult(d, obj, obj.response().contentLength());
+    }
+
+    private static void closeQuietly(ResponseInputStream<GetObjectResponse> obj) {
+        try {
+            obj.close();
+        } catch (java.io.IOException ignored) {
+        }
+    }
+
+    /** 스트리밍 단계의 거부 — 판정 단계 거부와 동일하게 감사 기록 */
+    private Decision denyDelivery(Long entitlementId, String code) {
+        if (entitlementId != null) {
+            jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
+                    + "VALUES (?, 'denied', ?)", entitlementId, code);
+        }
+        return Decision.denied(code, entitlementId);
     }
 
     private Decision deny(Map<String, Object> row, String code,

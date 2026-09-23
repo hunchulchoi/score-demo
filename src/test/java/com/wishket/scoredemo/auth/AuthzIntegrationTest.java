@@ -44,6 +44,9 @@ class AuthzIntegrationTest {
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.wishket.scoredemo.copies.CopyService copies;
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    software.amazon.awssdk.services.s3.S3Client s3;
+
     // 매 요청마다 새 클라이언트 — 쿠키가 테스트 간 새지 않도록
     private TestRestTemplate rest() {
         return new TestRestTemplate();
@@ -293,18 +296,43 @@ class AuthzIntegrationTest {
         assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(missing.getBody()).containsEntry("code", "ENTITLEMENT_MISSING");
 
-        // active entitlement + ready 사본 → 200 ALLOWED
+        // active entitlement + ready 사본 → 200 PDF 스트림(M2-3)
         jdbc.update("INSERT INTO entitlement(order_item_id, status, max_downloads) "
                 + "VALUES (?, 'active', 5)", itemA);
         org.mockito.Mockito.when(copies.getOrCreate(itemA)).thenReturn(
                 new com.wishket.scoredemo.copies.CopyService.Copy(
                         1, itemA, "prod-score-001", 1, "copies/x.pdf", "sha",
                         "ready", java.time.OffsetDateTime.now()));
-        var ok = get("/api/orders/" + buyerAOrder + "/items/" + itemA + "/download",
-                cookieA);
+        byte[] pdf = "%PDF-live".getBytes();
+        org.mockito.Mockito.when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenReturn(new software.amazon.awssdk.core.ResponseInputStream<>(
+                        software.amazon.awssdk.services.s3.model.GetObjectResponse
+                                .builder().contentLength((long) pdf.length).build(),
+                        software.amazon.awssdk.http.AbortableInputStream.create(
+                                new java.io.ByteArrayInputStream(pdf))));
+        var headers = new HttpHeaders();
+        headers.add(HttpHeaders.COOKIE, cookieA);
+        headers.add(HttpHeaders.RANGE, "bytes=0-3"); // Range 미지원 — 무시되고 전체 반환
+        var ok = rest().exchange("http://localhost:" + port
+                        + "/api/orders/" + buyerAOrder + "/items/" + itemA + "/download",
+                HttpMethod.GET, new HttpEntity<>(headers), byte[].class);
         assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(ok.getBody()).containsEntry("code", "ALLOWED")
-                .containsEntry("remainingDownloads", 5);
+        assertThat(ok.getHeaders().getContentType())
+                .isEqualTo(MediaType.APPLICATION_PDF);
+        assertThat(ok.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(ok.getHeaders().getFirst("X-Content-Type-Options"))
+                .isEqualTo("nosniff");
+        assertThat(ok.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
+                .contains("attachment").contains("score-" + itemA + ".pdf");
+        assertThat(ok.getBody()).isEqualTo(pdf);
+        // Range 미지원 — 206도, Accept-Ranges 광고도 아닌 전체 200 응답
+        assertThat(ok.getHeaders().getFirst(HttpHeaders.ACCEPT_RANGES)).isNull();
+        // 카운트 차감 확인
+        Integer count = jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE order_item_id = ?",
+                Integer.class, itemA);
+        assertThat(count).isEqualTo(1);
     }
 
     @Test

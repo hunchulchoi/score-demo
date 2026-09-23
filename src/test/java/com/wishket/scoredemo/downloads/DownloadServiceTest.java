@@ -9,6 +9,9 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.flywaydb.core.Flyway;
@@ -41,6 +44,9 @@ class DownloadServiceTest {
             Instant.parse("2026-09-23T12:00:00Z"), ZoneOffset.UTC);
 
     CopyService copies = mock(CopyService.class);
+    software.amazon.awssdk.services.s3.S3Client s3 =
+            mock(software.amazon.awssdk.services.s3.S3Client.class);
+    java.util.Map<String, byte[]> objects;
     DownloadService service;
 
     @BeforeAll
@@ -57,7 +63,28 @@ class DownloadServiceTest {
         jdbc.update("DELETE FROM entitlement");
         jdbc.update("DELETE FROM order_item");
         jdbc.update("DELETE FROM orders");
-        service = new DownloadService(jdbc, copies, new DownloadProperties(), CLOCK);
+        objects = new java.util.concurrent.ConcurrentHashMap<>();
+        var props = new com.wishket.scoredemo.storage.StorageProperties(
+                null, null, null, null, null, "score-demo-copies", false);
+        service = new DownloadService(jdbc, copies, s3, props,
+                new DownloadProperties(), CLOCK);
+        // 가짜 S3: 키 있으면 바이트 스트림, 없으면 NoSuchKeyException
+        when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenAnswer(inv -> {
+                    var req = (software.amazon.awssdk.services.s3.model.GetObjectRequest)
+                            inv.getArgument(0);
+                    byte[] bytes = objects.get(req.key());
+                    if (bytes == null) {
+                        throw software.amazon.awssdk.services.s3.model
+                                .NoSuchKeyException.builder().build();
+                    }
+                    return new software.amazon.awssdk.core.ResponseInputStream<>(
+                            software.amazon.awssdk.services.s3.model.GetObjectResponse
+                                    .builder().contentLength((long) bytes.length).build(),
+                            software.amazon.awssdk.http.AbortableInputStream.create(
+                                    new java.io.ByteArrayInputStream(bytes)));
+                });
     }
 
     private long[] orderWithItem(String buyer, String status) {
@@ -80,6 +107,7 @@ class DownloadServiceTest {
     }
 
     private void readyCopy() {
+        objects.put("copies/x.pdf", "%PDF-fake".getBytes());
         when(copies.getOrCreate(anyLong())).thenReturn(
                 new CopyService.Copy(1, 0, "prod", 1, "copies/x.pdf", "sha", "ready",
                         java.time.OffsetDateTime.now()));
@@ -209,7 +237,9 @@ class DownloadServiceTest {
     void expiryBoundaryConfigurableToInclusive() {
         var inclusive = new DownloadProperties();
         inclusive.setExpiryInclusive(true);
-        service = new DownloadService(jdbc, copies, inclusive, CLOCK);
+        var sp = new com.wishket.scoredemo.storage.StorageProperties(
+                null, null, null, null, null, "score-demo-copies", false);
+        service = new DownloadService(jdbc, copies, s3, sp, inclusive, CLOCK);
         long[] o = orderWithItem("buyer-a", "paid");
         entitlement(o[1], "active", Timestamp.from(Instant.now(CLOCK)), 5, 0);
         readyCopy();
@@ -286,12 +316,13 @@ class DownloadServiceTest {
     // ---- 감사 로그 ----
 
     @Test
-    void allowedAndDeniedAttemptsAreAudited() {
+    void allowedAndDeniedAttemptsAreAudited() throws Exception {
         long[] o = orderWithItem("buyer-a", "paid");
         long ent = entitlement(o[1], "active", null, 5, 0);
         readyCopy();
 
-        service.evaluate(o[0], o[1], "buyer-a");
+        // 'allowed' 감사는 조건부 차감 성공 후에만 기록된다 — 판정만으로는 안 남음
+        service.open(o[0], o[1], "buyer-a").stream().close();
         assertThat(attemptCount(ent, "allowed")).isEqualTo(1);
 
         jdbc.update("UPDATE entitlement SET status='revoked' WHERE id=?", ent);
@@ -309,5 +340,241 @@ class DownloadServiceTest {
         service.evaluate(1L, 1L, "buyer-a");
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM download_attempt", Integer.class)).isZero();
+    }
+
+    // ---- M2-3: 스트리밍과 카운트 ----
+
+    private long[] paidOrderWithEntitlement(int max, int count) {
+        long[] o = orderWithItem("buyer-a", "paid");
+        entitlement(o[1], "active", null, max, count);
+        return o;
+    }
+
+    private int downloadCount(long orderItemId) {
+        return jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE order_item_id = ?",
+                Integer.class, orderItemId);
+    }
+
+    @Test
+    void openStreamsObjectAndConsumesCount() throws Exception {
+        long[] o = paidOrderWithEntitlement(5, 0);
+        readyCopy();
+
+        var res = service.open(o[0], o[1], "buyer-a");
+
+        assertThat(res.decision().kind()).isEqualTo(Kind.ALLOWED);
+        try (var in = res.stream()) {
+            assertThat(in.readAllBytes()).isEqualTo("%PDF-fake".getBytes());
+        }
+        assertThat(res.contentLength()).isEqualTo(9);
+        assertThat(downloadCount(o[1])).isEqualTo(1);
+    }
+
+    @Test
+    void lastDownloadFlipsStatusToExhausted() throws Exception {
+        long[] o = paidOrderWithEntitlement(1, 0);
+        readyCopy();
+
+        service.open(o[0], o[1], "buyer-a").stream().close();
+
+        String status = jdbc.queryForObject(
+                "SELECT status FROM entitlement WHERE order_item_id = ?",
+                String.class, o[1]);
+        assertThat(status).isEqualTo("exhausted");
+        // 다음 요청은 판정 단계에서 거부
+        assertThat(service.open(o[0], o[1], "buyer-a").decision().code())
+                .isEqualTo("ENTITLEMENT_EXHAUSTED");
+    }
+
+    @Test
+    void deniedRequestsDoNotConsumeCount() {
+        long[] o = paidOrderWithEntitlement(5, 0);
+        // 사본 없음 → COPY_NOT_READY, 카운트 불변
+        var res = service.open(o[0], o[1], "buyer-a");
+        assertThat(res.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(downloadCount(o[1])).isZero();
+    }
+
+    @Test
+    void missingObjectDoesNotConsumeCount() {
+        // ready 행은 있지만 S3 객체가 없는 경합/손상 케이스
+        long[] o = paidOrderWithEntitlement(5, 0);
+        when(copies.getOrCreate(anyLong())).thenReturn(
+                new CopyService.Copy(1, o[1], "prod", 1, "copies/gone.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+
+        var res = service.open(o[0], o[1], "buyer-a");
+
+        assertThat(res.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(res.decision().code()).isEqualTo("COPY_NOT_READY");
+        assertThat(res.stream()).isNull();
+        assertThat(downloadCount(o[1])).isZero();
+        // 실패한 요청은 허용 감사로 남지 않는다 — denied + 사유만 기록
+        long ent = jdbc.queryForObject(
+                "SELECT id FROM entitlement WHERE order_item_id = ?",
+                Long.class, o[1]);
+        assertThat(attemptCount(ent, "allowed")).isZero();
+        assertThat(attemptCount(ent, "denied")).isEqualTo(1);
+    }
+
+    @Test
+    void s3ErrorDeniedWithoutCount() {
+        // MinIO 장애 등 NoSuchKeyException 외 오류 — 500이 아니라 거부, 카운트 미소비
+        long[] o = paidOrderWithEntitlement(5, 0);
+        readyCopy();
+        when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenThrow(software.amazon.awssdk.services.s3.model.S3Exception
+                        .builder().message("boom").statusCode(503).build());
+
+        var res = service.open(o[0], o[1], "buyer-a");
+
+        assertThat(res.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(res.decision().code()).isEqualTo("STORAGE_ERROR");
+        assertThat(downloadCount(o[1])).isZero();
+        assertThat(attemptCount(
+                jdbc.queryForObject("SELECT id FROM entitlement WHERE order_item_id = ?",
+                        Long.class, o[1]), "allowed")).isZero();
+    }
+
+    @Test
+    void updateRaceReEvaluatesToRealReason() {
+        // 판정 통과 뒤 차감 UPDATE 사이에 entitlement가 회수된 경합을 재현 —
+        // updated=0이면 재판정해 실제 사유(ENTITLEMENT_REVOKED)를 돌려준다
+        long[] o = paidOrderWithEntitlement(5, 0);
+        long ent = jdbc.queryForObject(
+                "SELECT id FROM entitlement WHERE order_item_id = ?",
+                Long.class, o[1]);
+        readyCopy();
+        JdbcTemplate spyJdbc = org.mockito.Mockito.spy(jdbc);
+        org.mockito.Mockito.doAnswer(inv -> {
+            jdbc.update("UPDATE entitlement SET status='revoked' WHERE id=?", ent);
+            return 0;
+        }).when(spyJdbc).update(org.mockito.ArgumentMatchers.startsWith(
+                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent));
+        var spyService = new DownloadService(spyJdbc, copies, s3,
+                new com.wishket.scoredemo.storage.StorageProperties(
+                        null, null, null, null, null, "score-demo-copies", false),
+                new DownloadProperties(), CLOCK);
+
+        var res = spyService.open(o[0], o[1], "buyer-a");
+
+        assertThat(res.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(res.decision().code()).isEqualTo("ENTITLEMENT_REVOKED");
+        assertThat(res.stream()).isNull();
+        assertThat(downloadCount(o[1])).isZero();
+    }
+
+    @Test
+    void updateRaceRejectsRefundBetweenJudgeAndDecrement() {
+        // 판정 통과 뒤 차감 UPDATE 사이에 주문이 환불된 경합을 재현 —
+        // 조건부 UPDATE의 paid 재확인이 걸러 재판정은 ORDER_NOT_PAID
+        long[] o = paidOrderWithEntitlement(5, 0);
+        long ent = jdbc.queryForObject(
+                "SELECT id FROM entitlement WHERE order_item_id = ?",
+                Long.class, o[1]);
+        readyCopy();
+        JdbcTemplate spyJdbc = org.mockito.Mockito.spy(jdbc);
+        org.mockito.Mockito.doAnswer(inv -> {
+            jdbc.update("UPDATE orders SET status='refunded' WHERE id=?", o[0]);
+            return 0;
+        }).when(spyJdbc).update(org.mockito.ArgumentMatchers.startsWith(
+                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent));
+        var spyService = new DownloadService(spyJdbc, copies, s3,
+                new com.wishket.scoredemo.storage.StorageProperties(
+                        null, null, null, null, null, "score-demo-copies", false),
+                new DownloadProperties(), CLOCK);
+
+        var res = spyService.open(o[0], o[1], "buyer-a");
+
+        assertThat(res.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(res.decision().code()).isEqualTo("ORDER_NOT_PAID");
+        assertThat(downloadCount(o[1])).isZero();
+    }
+
+    @Test
+    void interruptedDownloadStillConsumesCount() throws Exception {
+        // 응답 시작(차감 성공) 후 클라이언트가 중간에 닫아도 카운트는 소비된 채로 남고,
+        // 재시도는 새 다운로드로 다시 차감된다
+        long[] o = paidOrderWithEntitlement(5, 0);
+        readyCopy();
+
+        var r1 = service.open(o[0], o[1], "buyer-a");
+        try (var in = r1.stream()) {
+            in.readNBytes(2); // 일부만 읽고 중단
+        }
+        assertThat(downloadCount(o[1])).isEqualTo(1);
+
+        var r2 = service.open(o[0], o[1], "buyer-a");
+        assertThat(r2.decision().kind()).isEqualTo(Kind.ALLOWED);
+        r2.stream().close();
+        assertThat(downloadCount(o[1])).isEqualTo(2);
+    }
+
+    @Test
+    void raceAtLastSlotAllowsExactlyOne() {
+        // max=1, 두 요청 동시 — 하나만 스트림을 얻는다
+        long[] o = paidOrderWithEntitlement(1, 0);
+        readyCopy();
+
+        var r1 = service.open(o[0], o[1], "buyer-a");
+        var r2 = service.open(o[0], o[1], "buyer-a");
+
+        // r1이 이미 허용돼 카운트 차감 → r2는 판정 단계에서 거부
+        assertThat(r1.decision().kind()).isEqualTo(Kind.ALLOWED);
+        assertThat(r2.decision().kind()).isEqualTo(Kind.DENIED);
+        assertThat(downloadCount(o[1])).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentDownloadsNeverExceedMax() throws Exception {
+        // 20개 동시 요청, max=5 — 정확히 5개만 스트림을 얻는다
+        long[] o = paidOrderWithEntitlement(5, 0);
+        readyCopy();
+        var pool = Executors.newFixedThreadPool(20);
+        var ready = new CountDownLatch(20);
+        var allowed = new AtomicInteger();
+        var denied = new AtomicInteger();
+        for (int i = 0; i < 20; i++) {
+            pool.submit(() -> {
+                ready.countDown();
+                try {
+                    ready.await();
+                    var r = service.open(o[0], o[1], "buyer-a");
+                    if (r.decision().kind() == Kind.ALLOWED) {
+                        allowed.incrementAndGet();
+                        r.stream().close();
+                    } else {
+                        denied.incrementAndGet();
+                    }
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        }
+        pool.shutdown();
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(allowed.get()).isEqualTo(5);
+        assertThat(denied.get()).isEqualTo(15);
+        assertThat(downloadCount(o[1])).isEqualTo(5);
+    }
+
+    @Test
+    void largeFileStreamsFully() throws Exception {
+        byte[] big = new byte[8 * 1024 * 1024]; // 8MB
+        java.util.Arrays.fill(big, (byte) 'x');
+        long[] o = paidOrderWithEntitlement(5, 0);
+        objects.put("copies/big.pdf", big);
+        when(copies.getOrCreate(anyLong())).thenReturn(
+                new CopyService.Copy(1, o[1], "prod", 1, "copies/big.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+
+        var res = service.open(o[0], o[1], "buyer-a");
+        try (var in = res.stream()) {
+            assertThat(in.readAllBytes()).hasSize(big.length);
+        }
+        assertThat(res.contentLength()).isEqualTo(big.length);
     }
 }
