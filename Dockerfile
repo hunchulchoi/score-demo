@@ -3,7 +3,7 @@
 FROM gradle:9.7-jdk25 AS build
 WORKDIR /app
 COPY build.gradle settings.gradle ./
-RUN gradle dependencies --no-daemon -q || true
+RUN gradle dependencies --no-daemon -q
 COPY src ./src
 RUN gradle bootJar --no-daemon -x test
 
@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 10001 appuser
 WORKDIR /app
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/build/libs/app.jar app.jar
 USER appuser
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

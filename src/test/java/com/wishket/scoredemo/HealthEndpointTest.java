@@ -2,6 +2,8 @@ package com.wishket.scoredemo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
@@ -47,5 +49,10 @@ class HealthEndpointTest {
         @SuppressWarnings("unchecked")
         var minio = (Map<String, Object>) components.get("minio");
         assertThat(minio.get("status")).isEqualTo("UP");
+
+        verify(s3Client).headBucket(argThat(
+                (HeadBucketRequest r) -> "score-originals".equals(r.bucket())));
+        verify(s3Client).headBucket(argThat(
+                (HeadBucketRequest r) -> "score-copies".equals(r.bucket())));
     }
 }
