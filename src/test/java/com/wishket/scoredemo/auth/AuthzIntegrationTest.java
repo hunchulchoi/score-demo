@@ -41,6 +41,9 @@ class AuthzIntegrationTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.wishket.scoredemo.copies.CopyService copies;
+
     // 매 요청마다 새 클라이언트 — 쿠키가 테스트 간 새지 않도록
     private TestRestTemplate rest() {
         return new TestRestTemplate();
@@ -262,6 +265,46 @@ class AuthzIntegrationTest {
                 "type", "payment.approved", "orderId", pending));
         assertThat(illegal.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(illegal.getBody()).containsEntry("result", "rejected");
+    }
+
+    @Test
+    void downloadGateAuthzAndDecision() {
+        // 미인증 → 401
+        assertThat(get("/api/orders/" + buyerAOrder + "/items/1/download", null)
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        String cookieB = login("buyer-b", "buyer-b-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        Long itemB = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerBOrder);
+
+        // 타인 주문 항목 → 404(존재 여부 누출 없음)
+        assertThat(get("/api/orders/" + buyerBOrder + "/items/" + itemB + "/download",
+                cookieA).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        // 내 주문인데 남의 항목 → 404
+        assertThat(get("/api/orders/" + buyerAOrder + "/items/" + itemB + "/download",
+                cookieA).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // paid인데 entitlement 없음 → 403 ENTITLEMENT_MISSING
+        var missing = get("/api/orders/" + buyerAOrder + "/items/" + itemA + "/download",
+                cookieA);
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(missing.getBody()).containsEntry("code", "ENTITLEMENT_MISSING");
+
+        // active entitlement + ready 사본 → 200 ALLOWED
+        jdbc.update("INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                + "VALUES (?, 'active', 5)", itemA);
+        org.mockito.Mockito.when(copies.getOrCreate(itemA)).thenReturn(
+                new com.wishket.scoredemo.copies.CopyService.Copy(
+                        1, itemA, "prod-score-001", 1, "copies/x.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+        var ok = get("/api/orders/" + buyerAOrder + "/items/" + itemA + "/download",
+                cookieA);
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(ok.getBody()).containsEntry("code", "ALLOWED")
+                .containsEntry("remainingDownloads", 5);
     }
 
     @Test

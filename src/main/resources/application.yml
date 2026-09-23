@@ -37,6 +37,10 @@ score:
   seed:
     # 기동 시 합성 샘플을 originals 버킷 + asset 테이블에 시드(멱등)
     enabled: ${SEED_ENABLED:false}
+  download:
+    # 만료 경계: false=expires_at 시각부터 거부, true=그 시각까지 허용
+    # 재다운로드 규칙(코드 고정): 성공 전송 1회당 download_count 1회 소비(M2-3)
+    expiry-inclusive: ${DOWNLOAD_EXPIRY_INCLUSIVE:false}
   storage:
     endpoint: ${S3_ENDPOINT:http://localhost:9000}
     region: ${S3_REGION:us-east-1}
