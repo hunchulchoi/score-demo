@@ -1,0 +1,90 @@
+name: score-demo
+
+# Local demo stack only. All credentials below are non-secret demo defaults
+# for localhost use; override via environment variables if needed.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scoredemo}
+      POSTGRES_USER: ${POSTGRES_USER:-score}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-score-demo-local-pw}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-score-demo}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-score-demo-local-secret}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio-init:
+    image: quay.io/minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-score-demo}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-score-demo-local-secret}
+      BUCKET_ORIGINALS: ${S3_BUCKET_ORIGINALS:-score-originals}
+      BUCKET_COPIES: ${S3_BUCKET_COPIES:-score-copies}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD &&
+      mc mb --ignore-existing local/$$BUCKET_ORIGINALS &&
+      mc mb --ignore-existing local/$$BUCKET_COPIES &&
+      mc anonymous set none local/$$BUCKET_ORIGINALS &&
+      mc anonymous set none local/$$BUCKET_COPIES &&
+      echo 'buckets initialized (private):' && mc ls local
+      "
+    restart: "no"
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: "8080"
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: us-east-1
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-score-demo}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-score-demo-local-secret}
+      S3_BUCKET_ORIGINALS: ${S3_BUCKET_ORIGINALS:-score-originals}
+      S3_BUCKET_COPIES: ${S3_BUCKET_COPIES:-score-copies}
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-scoredemo}
+      DATABASE_USER: ${POSTGRES_USER:-score}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-score-demo-local-pw}
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+volumes:
+  pgdata:
+  minio-data:
