@@ -274,6 +274,21 @@ class SchemaMigrationTest {
 
     @Test
     @Order(18)
+    void processedEventResultColumnsExistWithCheck() {
+        // V2: order_id/order_status/result/detail + result CHECK
+        jdbc.update("INSERT INTO processed_event"
+                + "(event_id, event_type, order_id, order_status, result, detail) "
+                + "VALUES (?, 'payment.approved', 1, 'paid', 'rejected', '사유')",
+                "evt-v2-" + UUID.randomUUID());
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO processed_event(event_id, event_type, result) "
+                        + "VALUES (?, 'payment.approved', 'bogus')",
+                "evt-v2-" + UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @Order(19)
     void assetIsUniquePerProductAndVersion() {
         String product = newProduct();
         newAsset(product, 1);

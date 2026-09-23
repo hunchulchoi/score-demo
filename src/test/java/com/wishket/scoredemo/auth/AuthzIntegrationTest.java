@@ -51,6 +51,7 @@ class AuthzIntegrationTest {
 
     @BeforeEach
     void seedDemoOrders() {
+        jdbc.update("DELETE FROM processed_event");
         jdbc.update("DELETE FROM download_attempt");
         jdbc.update("DELETE FROM entitlement");
         jdbc.update("DELETE FROM watermarked_copy");
@@ -211,6 +212,56 @@ class AuthzIntegrationTest {
         assertThat(rest().exchange("http://localhost:" + port + "/api/auth/logout",
                 HttpMethod.POST, new HttpEntity<>(headers), Map.class).getStatusCode())
                 .isEqualTo(HttpStatus.OK);
+    }
+
+    private org.springframework.http.ResponseEntity<Map> postEvent(
+            String cookie, Map<String, Object> body) {
+        var headers = new HttpHeaders();
+        headers.add(HttpHeaders.COOKIE, cookie);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return rest().exchange("http://localhost:" + port + "/api/admin/events",
+                HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+    }
+
+    @Test
+    void paymentEventsRequireOperatorRole() {
+        String buyerCookie = login("buyer-a", "buyer-a-demo-pw");
+        assertThat(postEvent(buyerCookie, Map.of(
+                "eventId", "evt-x", "type", "payment.approved",
+                "orderId", buyerAOrder)).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(postEvent(null, Map.of(
+                "eventId", "evt-x", "type", "payment.approved",
+                "orderId", buyerAOrder)).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void paymentEventLifecycleOverHttp() {
+        // pending 주문을 만들고 승인→중복→불법전이까지 HTTP로 검증
+        Long pending = jdbc.queryForObject(
+                "INSERT INTO orders(buyer_id, status) VALUES ('buyer-a', 'pending')"
+                        + " RETURNING id", Long.class);
+        jdbc.update("INSERT INTO order_item(order_id, product_id) VALUES (?, 'prod-score-001')",
+                pending);
+        String op = login("operator", "operator-demo-pw");
+
+        var approve = postEvent(op, Map.of("eventId", "evt-http-1",
+                "type", "payment.approved", "orderId", pending));
+        assertThat(approve.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(approve.getBody()).containsEntry("result", "applied");
+
+        // 동일 eventId 재전송 → 동일 결과(멱등)
+        var dup = postEvent(op, Map.of("eventId", "evt-http-1",
+                "type", "payment.approved", "orderId", pending));
+        assertThat(dup.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(dup.getBody()).containsEntry("result", "applied");
+
+        // 역순 이벤트 → 409 + 거부 기록
+        var illegal = postEvent(op, Map.of("eventId", "evt-http-2",
+                "type", "payment.approved", "orderId", pending));
+        assertThat(illegal.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(illegal.getBody()).containsEntry("result", "rejected");
     }
 
     @Test
