@@ -4,7 +4,8 @@
 
 ## 산출물
 
-- `compose.yaml` — 서비스 `api`(Spring Boot 4/Java 25), `postgres`(17-alpine), `minio`(quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z), `minio-init`(quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z, 1회성 버킷 초기화)
+- `compose.yaml` — 기본 모드: `api`(Spring Boot 4/Java 25)만 로컬 컨테이너. PostgreSQL/MinIO는 dev.devfor.link 공유 dev 인프라(`.env`) 사용
+- `compose.local.yaml` — 오버라이드: `postgres`(17-alpine), `minio`(quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z), `minio-init`(quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z)를 로컬에 추가해 완전 로컬 재현 지원
 - `Dockerfile` — gradle:9.7-jdk25 빌드 → eclipse-temurin:25-jre-noble 런타임, 비루트 `appuser`, curl 포함(healthcheck용), bootJar 출력 `app.jar` 고정
 - `scripts/verify.sh` — health·양쪽 버킷 익명 거부·재기동 영속성 자동 검증
 - `scripts/reset.sh` — 데모 데이터만 제거(버킷 객체 삭제 + 알려진 데모 테이블 TRUNCATE, 스택/볼륨/스키마 유지)
@@ -12,7 +13,9 @@
 
 ## 설계 결정
 
-- **버킷 2개 분리**: `score-originals`(원본), `score-copies`(워터마킹 사본) 모두 private(`mc anonymous set none` 명시). 원본 노출 경로 없음 — 계획 문서 요구사항.
+- **버킷 2개 분리**: `score-demo-originals`(원본), `score-demo-copies`(워터마킹 사본) 모두 private(`mc anonymous set none` 명시). 원본 노출 경로 없음 — 계획 문서 요구사항.
+- **dev 인프라 분리(사용자 지시 2026-09-23)**: PostgreSQL·MinIO는 dev.devfor.link 공유 인프라 사용이 기본. 원격 MinIO에 `score-demo-originals`/`score-demo-copies` 버킷 생성·private 설정 완료. 완전 로컬 재현은 `compose.local.yaml`로 유지.
+- **verify/reset 스크립트 이중 모드**: 로컬 minio 컨테이너 존재 시 로컬 검증, 없으면 `.env`의 원격 엔드포인트 검증. 익명 접근은 공개 URL(`AWS_ENDPOINT_URL_S3` → `https://s3.devfor.link`) 사용.
 - **자격증명**: compose 기본값은 localhost 데모 전용 평문(`score-demo-local-*`). `${VAR:-기본값}` 형태로 재정의 가능. `.env`의 실비밀값과 변수명이 겹치지 않도록 compose 컨테이너 env는 직접 기술. verify/reset 스크립트도 `.env`를 소싱해 동일 재정의를 반영.
 - **MinIO 이미지**: Docker Hub `minio/minio`·`minio/mc`가 2026-09 현재 pull 거부되어 `quay.io/minio/*`의 RELEASE 태그로 핀(재현성).
 - **포트 바인딩**: 모두 `127.0.0.1`에만 노출. postgres는 호스트 `5433`(로컬 postgres 충돌 회피) → 컨테이너 5432.
@@ -21,14 +24,14 @@
 - **네트워크 이름**: 스크립트가 `docker inspect`로 compose 프로젝트의 minio 컨테이너 네트워크를 유도 — `COMPOSE_PROJECT_NAME` 변경에도 동작.
 - **Boot 4 주의점**: `HealthIndicator`는 `org.springframework.boot.health.contributor`, `TestRestTemplate`은 `spring-boot-resttestclient` 모듈 + `@AutoConfigureTestRestTemplate` 필요.
 
-## 테스트/증빙 (2026-09-23 실행)
+## 테스트/증빙 (2026-09-23 실행, mode=remote)
 
 - `./gradlew test` — `HealthEndpointTest` GREEN: health 200/UP, `components.minio` UP, 두 버킷 모두 `headBucket` 호출 검증(mock verify)
 - `./scripts/verify.sh` 결과:
-  - `GET /actuator/health` → `{"status":"UP"}` + `minio` 컴포넌트 UP
-  - 익명 `GET /{score-originals,score-copies}/` → 403 AccessDenied (양쪽 버킷)
-  - 익명 `GET /{score-originals,score-copies}/marker.txt` → 403 AccessDenied (양쪽 버킷)
-  - `compose down` → `up` 후 postgres `demo_marker` 행·양쪽 버킷 `marker.txt` 객체 유지
+  - `GET /actuator/health` → `{"status":"UP"}` + `minio` 컴포넌트 UP (원격 버킷 접근)
+  - 익명 `GET https://s3.devfor.link/{score-demo-originals,score-demo-copies}/` → 403 AccessDenied (양쪽 버킷)
+  - 익명 `GET https://s3.devfor.link/{...}/marker.txt` → 403 AccessDenied (양쪽 버킷)
+  - `compose down` → `up` 후 원격 postgres `demo_marker` 행·양쪽 버킷 `marker.txt` 객체 유지
 - `./scripts/reset.sh` — 양쪽 버킷 객체 삭제 + 데모 테이블 TRUNCATE 확인 (버킷/스키마 유지)
 
 ## 완료 조건 대조

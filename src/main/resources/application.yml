@@ -22,6 +22,6 @@ score:
     region: ${S3_REGION:us-east-1}
     access-key: ${S3_ACCESS_KEY_ID:score-demo}
     secret-key: ${S3_SECRET_ACCESS_KEY:score-demo-local-secret}
-    bucket-originals: ${S3_BUCKET_ORIGINALS:score-originals}
-    bucket-copies: ${S3_BUCKET_COPIES:score-copies}
+    bucket-originals: ${S3_BUCKET_ORIGINALS:score-demo-originals}
+    bucket-copies: ${S3_BUCKET_COPIES:score-demo-copies}
     force-path-style: ${S3_FORCE_PATH_STYLE:true}

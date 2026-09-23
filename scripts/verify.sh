@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# M0-1 verification: compose health, anonymous denial on BOTH buckets,
-# restart persistence. Usage: ./scripts/verify.sh [--up]
+# M0-1 verification: api health, anonymous denial on BOTH buckets,
+# restart persistence. 대상 인프라는 .env가 정한다:
+#   - .env의 S3_ENDPOINT가 dev.devfor.link → 원격 MinIO/Postgres 검증
+#   - 로컬 compose minio 컨테이너가 떠 있으면 → 로컬 검증 (compose.local.yaml)
+# Usage: ./scripts/verify.sh [--up]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# .env 재정의가 있으면 compose와 동일하게 반영
 if [ -f .env ]; then set -a; . ./.env; set +a; fi
 
-ORIG="${S3_BUCKET_ORIGINALS:-score-originals}"
-COPIES="${S3_BUCKET_COPIES:-score-copies}"
-MINIO_USER="${MINIO_ROOT_USER:-score-demo}"
-MINIO_PW="${MINIO_ROOT_PASSWORD:-score-demo-local-secret}"
-PG_USER="${POSTGRES_USER:-score}"
-PG_DB="${POSTGRES_DB:-scoredemo}"
+ORIG="${S3_BUCKET_ORIGINALS:-score-demo-originals}"
+COPIES="${S3_BUCKET_COPIES:-score-demo-copies}"
 MC_IMAGE="quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z"
 COMPOSE="docker compose"
 
@@ -23,21 +21,48 @@ if [ "${1:-}" = "--up" ]; then
   $COMPOSE up --build -d
 fi
 
-NET=$(docker inspect "$($COMPOSE ps -q minio)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' 2>/dev/null || true)
-[ -n "$NET" ] || fail "minio container network not found (is the stack up?)"
+# --- 모드 판별: 로컬 minio 컨테이너가 있으면 로컬, 아니면 원격(.env) ---
+MINIO_CID=$($COMPOSE ps -q minio 2>/dev/null || true)
+if [ -n "$MINIO_CID" ]; then
+  NET=$(docker inspect "$MINIO_CID" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+  MC_ENDPOINT="http://minio:9000"
+  MC_NET="--network $NET"
+  ANON_BASE="http://localhost:9000"
+  S3_KEY="${MINIO_ROOT_USER:-score-demo}"
+  S3_SECRET="${MINIO_ROOT_PASSWORD:-score-demo-local-secret}"
+  MODE="local"
+else
+  MC_ENDPOINT="${S3_ENDPOINT:?원격 모드: .env에 S3_ENDPOINT 필요}"
+  MC_NET=""
+  # 익명 접근은 공개용 HTTPS URL 우선 (S3_PUBLIC_URL은 http→301 리다이렉트 가능)
+  ANON_BASE="${AWS_ENDPOINT_URL_S3:-${S3_PUBLIC_URL:-$S3_ENDPOINT}}"
+  S3_KEY="${S3_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}"
+  S3_SECRET="${S3_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
+  MODE="remote"
+  [ -n "$S3_KEY" ] || fail "S3_ACCESS_KEY_ID or AWS_ACCESS_KEY_ID required"
+fi
+echo "mode=$MODE  anon_base=$ANON_BASE"
 
 mcsh() {
-  docker run -i --rm --network "$NET" --entrypoint /bin/sh "$MC_IMAGE" \
-    -c "mc alias set local http://minio:9000 $MINIO_USER $MINIO_PW >/dev/null && $*"
+  docker run -i --rm $MC_NET --entrypoint /bin/sh "$MC_IMAGE" \
+    -c "mc alias set t $MC_ENDPOINT $S3_KEY $S3_SECRET >/dev/null && $*"
+}
+
+psqlc() {
+  if [ -n "${DATABASE_URL:-}" ]; then
+    docker run --rm postgres:17-alpine psql "$DATABASE_URL" "$@"
+  else
+    $COMPOSE exec -T postgres psql -U "${POSTGRES_USER:-score}" -d "${POSTGRES_DB:-scoredemo}" "$@"
+  fi
 }
 
 echo "== waiting for api healthy =="
 healthy=""
-for i in $(seq 1 60); do
+for i in $(seq 1 90); do
   curl -fsS http://localhost:8080/actuator/health >/dev/null 2>&1 && { healthy=1; break; }
   sleep 2
 done
-[ -n "$healthy" ] || fail "api did not become healthy within 120s"
+[ -n "$healthy" ] || fail "api did not become healthy within 180s"
 
 echo "== 1. API health =="
 body=$(curl -fsS http://localhost:8080/actuator/health)
@@ -48,37 +73,36 @@ pass "api /actuator/health UP with minio component"
 
 echo "== 2. anonymous access denied (both buckets) =="
 for b in "$ORIG" "$COPIES"; do
-  mcsh "printf 'marker' | mc pipe local/$b/marker.txt" >/dev/null
+  mcsh "printf 'marker' | mc pipe t/$b/marker.txt" >/dev/null
 done
 for b in "$ORIG" "$COPIES"; do
-  code=$(curl -s -o /tmp/anon-list.xml -w "%{http_code}" "http://localhost:9000/$b/")
+  code=$(curl -s --max-time 10 -o /tmp/anon-list.xml -w "%{http_code}" "$ANON_BASE/$b/")
   grep -qiE "AccessDenied" /tmp/anon-list.xml || fail "anonymous list on $b not denied (got $code)"
   pass "anonymous list on $b denied ($code)"
 
-  code=$(curl -s -o /tmp/anon-obj.xml -w "%{http_code}" "http://localhost:9000/$b/marker.txt")
+  code=$(curl -s --max-time 10 -o /tmp/anon-obj.xml -w "%{http_code}" "$ANON_BASE/$b/marker.txt")
   grep -qi "AccessDenied" /tmp/anon-obj.xml || fail "anonymous object GET on $b not denied (got $code)"
   pass "anonymous object GET on $b denied ($code AccessDenied)"
 done
 
 echo "== 3. restart persistence =="
-$COMPOSE exec -T postgres psql -U "$PG_USER" -d "$PG_DB" \
-  -c "CREATE TABLE IF NOT EXISTS demo_marker(v text); INSERT INTO demo_marker VALUES ('persist-check');" >/dev/null
+psqlc -c "CREATE TABLE IF NOT EXISTS demo_marker(v text); INSERT INTO demo_marker VALUES ('persist-check');" >/dev/null
 $COMPOSE down >/dev/null
 $COMPOSE up -d >/dev/null
 ok=""
-for i in $(seq 1 60); do
+for i in $(seq 1 90); do
   curl -fsS http://localhost:8080/actuator/health >/dev/null 2>&1 && { ok=1; break; }
   sleep 2
 done
 [ -n "$ok" ] || fail "api did not come back after restart"
-row=$($COMPOSE exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -tAc "SELECT v FROM demo_marker LIMIT 1")
+row=$(psqlc -tAc "SELECT v FROM demo_marker LIMIT 1")
 [ "$row" = "persist-check" ] || fail "postgres data lost after restart"
 pass "postgres data persisted across restart"
 for b in "$ORIG" "$COPIES"; do
-  obj=$(mcsh "mc cat local/$b/marker.txt" 2>/dev/null || true)
+  obj=$(mcsh "mc cat t/$b/marker.txt" 2>/dev/null || true)
   [ "$obj" = "marker" ] || fail "minio object in $b lost after restart"
   pass "minio object in $b persisted across restart"
 done
 
 echo
-echo "ALL CHECKS PASSED"
+echo "ALL CHECKS PASSED (mode=$MODE)"

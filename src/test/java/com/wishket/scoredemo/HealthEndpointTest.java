@@ -51,8 +51,8 @@ class HealthEndpointTest {
         assertThat(minio.get("status")).isEqualTo("UP");
 
         verify(s3Client).headBucket(argThat(
-                (HeadBucketRequest r) -> "score-originals".equals(r.bucket())));
+                (HeadBucketRequest r) -> "score-demo-originals".equals(r.bucket())));
         verify(s3Client).headBucket(argThat(
-                (HeadBucketRequest r) -> "score-copies".equals(r.bucket())));
+                (HeadBucketRequest r) -> "score-demo-copies".equals(r.bucket())));
     }
 }
