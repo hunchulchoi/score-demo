@@ -23,7 +23,9 @@ services:
       # M2-4 presigned 실험 엔드포인트 — 로컬 데모에서만 opt-in
       SCORE_EXPERIMENTS_ENABLED: ${SCORE_EXPERIMENTS_ENABLED:-true}
     ports:
-      - "127.0.0.1:8080:8080"
+      # M4-1 OAuth 콜백을 외부 프록시(score-demo.devfor.link 등)로 받으려면
+      # API_BIND=0.0.0.0 또는 tailscale IP로 기동
+      - "${API_BIND:-127.0.0.1}:8080:8080"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health"]
       interval: 5s

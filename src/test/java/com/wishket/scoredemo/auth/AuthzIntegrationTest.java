@@ -105,6 +105,27 @@ class AuthzIntegrationTest {
     }
 
     @Test
+    void cafe24EndpointsAuthorization() {
+        // 콜백은 공개지만 state 검증으로 400 (미인증 401 아님)
+        var cb = rest().getForEntity(
+                "http://localhost:" + port
+                        + "/oauth/cafe24/callback?code=x&state=bogus",
+                String.class);
+        assertThat(cb.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // 관리 경로: 미인증 401, 구매자 403, 운영자 200
+        assertThat(get("/api/admin/cafe24/status", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        String buyer = login("buyer-a", "buyer-a-demo-pw");
+        assertThat(get("/api/admin/cafe24/status", buyer).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        String op = login("operator", "operator-demo-pw");
+        var st = get("/api/admin/cafe24/status", op);
+        assertThat(st.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(st.getBody().get("connected")).isEqualTo(false);
+    }
+
+    @Test
     void unauthenticatedRequestsAreRejected() {
         assertThat(get("/api/orders", null).getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
