@@ -3,7 +3,9 @@ package com.wishket.scoredemo.copies;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -51,6 +54,7 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /**
  * M1-2: orderItem × asset.version 키의 사본 생성·저장·재사용.
@@ -157,8 +161,11 @@ class CopyServiceTest {
 
     /** 샘플 상품 하나를 주문+자산으로 심고 order_item id를 돌려준다. */
     private long seedOrderItem(String productId, String file) {
-        byte[] pdf = sample(file);
-        String objectKey = "originals/" + file;
+        return seedOrderItemWithBytes(productId, "originals/" + file, sample(file));
+    }
+
+    /** 임의 바이트를 원본으로 하는 주문+자산을 심는다(손상 입력 시나리오용). */
+    private long seedOrderItemWithBytes(String productId, String objectKey, byte[] pdf) {
         objects.put(ORIGINALS + "/" + objectKey, pdf);
         metas.put(ORIGINALS + "/" + objectKey, SeedService.sha256(pdf));
         jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
@@ -313,6 +320,15 @@ class CopyServiceTest {
                 Integer.class)).isZero();
         assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
                 .isZero();
+        // M3-1: 업로드 검증 실패는 retryable로 기록되고 detail에 객체 키가 남지 않는다
+        var rows = attempts(itemId);
+        assertThat(rows).hasSize(2).allSatisfy(r -> {
+            assertThat(r.get("stage")).isEqualTo("upload");
+            assertThat(r.get("code")).isEqualTo("COPY_VERIFY_FAILED");
+            assertThat(r.get("retryable")).isEqualTo(true);
+            assertThat((String) r.get("detail")).doesNotContain("copies/")
+                    .doesNotContain(COPIES);
+        });
     }
 
     @Test
@@ -437,5 +453,268 @@ class CopyServiceTest {
                 assertThat(stripper.getText(doc)).contains(CopyService.traceIdFor(itemId));
             }
         }
+    }
+
+    // --- M3-1: 실패 분류·기록·제한된 재시도 ---
+
+    private List<Map<String, Object>> attempts(long itemId) {
+        return jdbc.queryForList(
+                "SELECT stage, code, retryable, detail FROM copy_attempt "
+                        + "WHERE order_item_id = ? ORDER BY id", itemId);
+    }
+
+    @Test
+    void s3UploadFailureRecordedAsRetryableAndBounded() {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenThrow(S3Exception.builder().statusCode(503).build());
+
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(S3Exception.class);
+
+        var rows = attempts(itemId);
+        // 제한된 재시도(최대 2회) — 두 번 모두 실패로 기록
+        assertThat(rows).hasSize(2).allSatisfy(r -> {
+            assertThat(r.get("stage")).isEqualTo("upload");
+            assertThat(r.get("code")).isEqualTo("S3_ERROR");
+            assertThat(r.get("retryable")).isEqualTo(true);
+        });
+        // 행·객체 모두 정리됨
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM watermarked_copy",
+                Integer.class)).isZero();
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isZero();
+        // 생성 실패는 entitlement·다운로드 카운트를 건드리지 않는다
+        assertThat(jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE order_item_id = ?",
+                Integer.class, itemId)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM entitlement WHERE order_item_id = ?",
+                String.class, itemId)).isEqualTo("active");
+
+        // 스토리지 복구 후 재시도 → 정상 사본 생성(깨진 사본 미전달)
+        stubNormalPutObject();
+        assertThat(service.getOrCreate(itemId).status()).isEqualTo("ready");
+    }
+
+    @Test
+    void retryableFailureSucceedsOnSecondAttempt() {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        var calls = new AtomicInteger();
+        when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenAnswer(inv -> {
+                    if (calls.incrementAndGet() == 1) {
+                        throw S3Exception.builder().statusCode(503).build();
+                    }
+                    var req = (PutObjectRequest) inv.getArgument(0);
+                    var body = (RequestBody) inv.getArgument(1);
+                    objects.put(req.bucket() + "/" + req.key(),
+                            body.contentStreamProvider().newStream().readAllBytes());
+                    metas.put(req.bucket() + "/" + req.key(), req.metadata().get("sha256"));
+                    return PutObjectResponse.builder().build();
+                });
+
+        CopyService.Copy copy = service.getOrCreate(itemId);
+
+        assertThat(copy.status()).isEqualTo("ready");
+        var rows = attempts(itemId);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("stage")).isEqualTo("upload");
+        assertThat(objects.get(COPIES + "/" + copy.objectKey())).isNotNull();
+    }
+
+    @Test
+    void corruptedOriginalRecordedAsNonRetryableRenderFailure() {
+        long itemId = seedOrderItemWithBytes("prod-bad", "originals/bad.pdf",
+                "%PDF-broken%%%%".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(UncheckedIOException.class);
+
+        var rows = attempts(itemId);
+        // 결정적 입력 실패 — 재시도 없이 1회만 기록
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("stage")).isEqualTo("render");
+        assertThat(rows.get(0).get("code")).isIn("PDF_REJECTED", "RENDER_ERROR");
+        assertThat(rows.get(0).get("retryable")).isEqualTo(false);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM watermarked_copy",
+                Integer.class)).isZero();
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isZero();
+    }
+
+    @Test
+    void missingOriginalRecordedAsNonRetryableFetchFailure() {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        objects.remove(ORIGINALS + "/originals/etude-single.pdf"); // 원본 분실
+
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(NoSuchKeyException.class);
+
+        var rows = attempts(itemId);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("stage")).isEqualTo("fetch");
+        assertThat(rows.get(0).get("code")).isEqualTo("ORIGINAL_MISSING");
+        assertThat(rows.get(0).get("retryable")).isEqualTo(false);
+    }
+
+    @Test
+    void dbCommitFailureRecordedAndRecoveredOnRetry() throws IOException {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        JdbcTemplate spyJdbc = spy(jdbc);
+        // 첫 번째 ready 확정 UPDATE만 실패시키고 이후는 정상 동작
+        var failOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
+        doAnswer(inv -> {
+            if (((String) inv.getArgument(0))
+                    .startsWith("UPDATE watermarked_copy SET status")
+                    && failOnce.getAndSet(false)) {
+                throw new DataAccessResourceFailureException("commit boom");
+            }
+            return inv.callRealMethod();
+        }).when(spyJdbc).update(any(String.class), any(Object[].class));
+        service = new CopyService(s3, props(), spyJdbc, new WatermarkService());
+
+        CopyService.Copy copy = service.getOrCreate(itemId);
+
+        assertThat(copy.status()).isEqualTo("ready");
+        var rows = attempts(itemId);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("stage")).isEqualTo("commit");
+        assertThat(rows.get(0).get("code")).isEqualTo("DB_ERROR");
+        assertThat(rows.get(0).get("retryable")).isEqualTo(true);
+        // 최종 상태는 사본 하나 + 유효 객체 하나
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM watermarked_copy WHERE order_item_id = ?",
+                Integer.class, itemId)).isEqualTo(1);
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void dbCommitExhaustionCleansUpAndPropagates() {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        JdbcTemplate spyJdbc = spy(jdbc);
+        doAnswer(inv -> {
+            if (((String) inv.getArgument(0))
+                    .startsWith("UPDATE watermarked_copy SET status")) {
+                throw new DataAccessResourceFailureException("commit boom");
+            }
+            return inv.callRealMethod();
+        }).when(spyJdbc).update(any(String.class), any(Object[].class));
+        service = new CopyService(s3, props(), spyJdbc, new WatermarkService());
+
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(DataAccessResourceFailureException.class);
+
+        // 재시도 한도 소진: 시도 횟수만큼 기록되고 행·객체는 정리된다
+        assertThat(attempts(itemId)).hasSize(2).allSatisfy(r -> {
+            assertThat(r.get("stage")).isEqualTo("commit");
+            assertThat(r.get("code")).isEqualTo("DB_ERROR");
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM watermarked_copy",
+                Integer.class)).isZero();
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isZero();
+    }
+
+    @Test
+    void generatingWaitTimeoutRecorded() {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        // 진행 중(비-stale)인 generating 행이 선점된 상태
+        jdbc.update("""
+                INSERT INTO watermarked_copy(order_item_id, product_id, asset_version,
+                    object_key, checksum, status, generated_at)
+                VALUES (?, 'prod-score-001', 1, 'copies/in-flight.pdf', '', 'generating', now())
+                """, itemId);
+        // 짧은 대기 한도의 서비스로 타임아웃 경로를 검증
+        service = new CopyService(s3, props(), jdbc, new WatermarkService(), 200);
+
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("시간 초과");
+
+        var rows = attempts(itemId);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).get("stage")).isEqualTo("wait");
+        assertThat(rows.get(0).get("code")).isEqualTo("GENERATING_TIMEOUT");
+        assertThat(rows.get(0).get("retryable")).isEqualTo(true);
+    }
+
+    @Test
+    void interruptedRetryCleansUpGeneratingRow() throws Exception {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        // 긴 백오프로 인터럽트가 반드시 재시도 대기 구간에 걸리게 한다
+        service = new CopyService(s3, props(), jdbc, new WatermarkService(),
+                30_000, 30_000);
+        var firstFailure = new CountDownLatch(1);
+        when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenAnswer(inv -> {
+                    firstFailure.countDown();
+                    throw S3Exception.builder().statusCode(503).build();
+                });
+
+        var done = new CountDownLatch(1);
+        var thrown = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread t = new Thread(() -> {
+            try {
+                service.getOrCreate(itemId);
+            } catch (Throwable e) {
+                thrown.set(e);
+            } finally {
+                done.countDown();
+            }
+        });
+        t.start();
+        assertThat(firstFailure.await(30, TimeUnit.SECONDS)).isTrue();
+        t.interrupt(); // 30s 백오프 중에 걸린다 — 결정적
+        assertThat(done.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(thrown.get()).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("인터럽트");
+
+        // 인터럽트 경로에서도 generating 행·객체가 남지 않는다
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM watermarked_copy WHERE order_item_id = ?",
+                Integer.class, itemId)).isZero();
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isZero();
+
+        // 다음 호출이 stale 대기 없이 즉시 재생성된다
+        stubNormalPutObject();
+        assertThat(service.getOrCreate(itemId).status()).isEqualTo("ready");
+    }
+
+    @Test
+    void concurrentRetryAfterFailureConvergesToSingleCopy() throws Exception {
+        long itemId = seedOrderItem("prod-score-002", "sonata-multi.pdf");
+        when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenThrow(S3Exception.builder().statusCode(503).build());
+        assertThatThrownBy(() -> service.getOrCreate(itemId))
+                .isInstanceOf(S3Exception.class);
+
+        // 복구 후 동시 재시도 → 사본 하나로 수렴
+        stubNormalPutObject();
+        int n = 4;
+        var pool = Executors.newFixedThreadPool(n);
+        var start = new CountDownLatch(1);
+        var results = new java.util.concurrent.ConcurrentLinkedQueue<CopyService.Copy>();
+        var errors = new java.util.concurrent.ConcurrentLinkedQueue<Throwable>();
+        for (int i = 0; i < n; i++) {
+            pool.submit(() -> {
+                try {
+                    start.await();
+                    results.add(service.getOrCreate(itemId));
+                } catch (Throwable t) {
+                    errors.add(t);
+                }
+            });
+        }
+        start.countDown();
+        pool.shutdown();
+        assertThat(pool.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
+        assertThat(errors).isEmpty();
+        assertThat(results.stream().map(CopyService.Copy::id).distinct().count())
+                .isEqualTo(1);
+        assertThat(objects.keySet().stream().filter(k -> k.startsWith(COPIES)).count())
+                .isEqualTo(1);
     }
 }

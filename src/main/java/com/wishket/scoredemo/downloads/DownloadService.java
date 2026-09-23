@@ -207,6 +207,26 @@ public class DownloadService {
         return new OpenResult(d, obj, obj.response().contentLength());
     }
 
+    /**
+     * M3-1: 응답 시작(카운트 차감) 후의 스트리밍 중단을 'failed'로 기록한다.
+     * 카운트는 되돌리지 않는다(M2-3 응답 시작 기준). 중단은 일시적이므로
+     * retryable=true — 구매자의 다음 다운로드 요청이 재시도 역할을 한다.
+     * 감사 전용이며 기록 실패는 전파하지 않는다.
+     */
+    public void recordStreamFailure(Long entitlementId) {
+        if (entitlementId == null) {
+            return;
+        }
+        try {
+            jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, "
+                    + "reason, retryable) "
+                    + "VALUES (?, 'failed', 'STREAM_INTERRUPTED', true)",
+                    entitlementId);
+        } catch (RuntimeException e) {
+            log.warn("스트리밍 중단 감사 기록 실패: ent={}", entitlementId);
+        }
+    }
+
     private static void closeQuietly(ResponseInputStream<GetObjectResponse> obj) {
         try {
             obj.close();

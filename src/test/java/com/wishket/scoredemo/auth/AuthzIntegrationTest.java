@@ -561,6 +561,146 @@ class AuthzIntegrationTest {
                 .isEqualTo(HttpStatus.NOT_FOUND);
     }
 
+    // ---- M3-1: 수동 재처리 경로 + 생성 실패 이력 ----
+
+    @Test
+    void adminReprocessEndpointIsOperatorOnlyAndSurfacesResult() {
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        String op = login("operator", "operator-demo-pw");
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+
+        // 미인증 → 401, 구매자 → 403
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/copies/" + itemA + "/reprocess",
+                HttpMethod.POST, new HttpEntity<>(new HttpHeaders()), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/copies/" + itemA + "/reprocess",
+                HttpMethod.POST, new HttpEntity<>(cookieHeader(cookieA)), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // 없는 항목 → 404
+        org.mockito.Mockito.when(copies.regenerate(999999L)).thenThrow(
+                new java.util.NoSuchElementException("order_item 없음: 999999"));
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/copies/999999/reprocess",
+                HttpMethod.POST, new HttpEntity<>(cookieHeader(op)), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // 이번 호출 이전의 실패 기록은 응답에 섞이지 않는다
+        jdbc.update("INSERT INTO copy_attempt(order_item_id, stage, code, "
+                + "retryable) VALUES (?, 'fetch', 'ORIGINAL_MISSING', false)",
+                itemA);
+        // 생성 실패 → 500 + GENERATION_FAILED + 이번 호출의 최근 실패 분류
+        org.mockito.Mockito.when(copies.regenerate(itemA)).thenAnswer(inv -> {
+            // 실제 서비스가 하듯 이번 호출 안에서 copy_attempt를 남기고 실패
+            jdbc.update("INSERT INTO copy_attempt(order_item_id, stage, code, "
+                    + "retryable) VALUES (?, 'upload', 'S3_ERROR', true)", itemA);
+            throw new IllegalStateException("사본 생성 대기 시간 초과");
+        });
+        var failed = rest().exchange("http://localhost:" + port
+                        + "/api/admin/copies/" + itemA + "/reprocess",
+                HttpMethod.POST, new HttpEntity<>(cookieHeader(op)), Map.class);
+        assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(failed.getBody()).containsEntry("code", "GENERATION_FAILED")
+                .containsEntry("lastStage", "upload")
+                .containsEntry("lastCode", "S3_ERROR")
+                .containsEntry("retryable", true);
+
+        // 성공 → 200 + ready (thenThrow 이후 재스텁은 doReturn으로)
+        org.mockito.Mockito.doReturn(
+                new com.wishket.scoredemo.copies.CopyService.Copy(
+                        9, itemA, "prod-score-001", 1, "copies/x.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()))
+                .when(copies).regenerate(itemA);
+        var ok = rest().exchange("http://localhost:" + port
+                        + "/api/admin/copies/" + itemA + "/reprocess",
+                HttpMethod.POST, new HttpEntity<>(cookieHeader(op)), Map.class);
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(ok.getBody()).containsEntry("status", "ready")
+                .containsEntry("orderItemId", itemA.intValue());
+        // 재처리 응답에도 객체 키는 포함하지 않는다
+        assertThat(ok.getBody().toString()).doesNotContain("copies/x.pdf");
+    }
+
+    @Test
+    void streamInterruptionIsAuditedAsFailedAttempt() {
+        // M3-1: 응답 시작(카운트 차감) 후 전송이 끊기면 'failed' 감사가 남는다
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        Long ent = jdbc.queryForObject(
+                "INSERT INTO entitlement(order_item_id, status, max_downloads) "
+                        + "VALUES (?, 'active', 5) RETURNING id", Long.class, itemA);
+        org.mockito.Mockito.when(copies.getOrCreate(itemA)).thenReturn(
+                new com.wishket.scoredemo.copies.CopyService.Copy(
+                        1, itemA, "prod-score-001", 1, "copies/x.pdf", "sha",
+                        "ready", java.time.OffsetDateTime.now()));
+        // 전송 도중 IOException을 던지는 스트림 — 스토리지/연결 중단을 모사
+        var failing = new java.io.InputStream() {
+            @Override
+            public int read() throws java.io.IOException {
+                throw new java.io.IOException("simulated stream abort");
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws java.io.IOException {
+                throw new java.io.IOException("simulated stream abort");
+            }
+        };
+        org.mockito.Mockito.when(s3.getObject(org.mockito.ArgumentMatchers.any(
+                software.amazon.awssdk.services.s3.model.GetObjectRequest.class)))
+                .thenReturn(new software.amazon.awssdk.core.ResponseInputStream<>(
+                        software.amazon.awssdk.services.s3.model.GetObjectResponse
+                                .builder().contentLength(100L).build(),
+                        software.amazon.awssdk.http.AbortableInputStream
+                                .create(failing)));
+        try {
+            rest().exchange("http://localhost:" + port + "/api/orders/"
+                            + buyerAOrder + "/items/" + itemA + "/download",
+                    HttpMethod.GET, new HttpEntity<>(cookieHeader(cookieA)),
+                    byte[].class);
+        } catch (org.springframework.web.client.ResourceAccessException ignored) {
+            // 200 헤더 후 본문이 끊기면 클라이언트는 오류를 본다 — 서버 감사가 목적
+        }
+
+        var rows = jdbc.queryForList(
+                "SELECT decision, reason, retryable FROM download_attempt "
+                        + "WHERE entitlement_id = ? ORDER BY id", ent);
+        // 카운트 차감 = 응답 시작: 'allowed'와 'failed/STREAM_INTERRUPTED'가 함께 남는다
+        assertThat(rows).extracting(r -> r.get("decision"))
+                .containsExactly("allowed", "failed");
+        assertThat(rows.get(1).get("reason")).isEqualTo("STREAM_INTERRUPTED");
+        assertThat(rows.get(1).get("retryable")).isEqualTo(true);
+        // 카운트는 되돌리지 않는다
+        assertThat(jdbc.queryForObject(
+                "SELECT download_count FROM entitlement WHERE id = ?",
+                Integer.class, ent)).isEqualTo(1);
+    }
+
+    @Test
+    void adminDetailShowsCopyAttemptFailures() {
+        String op = login("operator", "operator-demo-pw");
+        Long itemA = jdbc.queryForObject(
+                "SELECT id FROM order_item WHERE order_id = ?", Long.class, buyerAOrder);
+        jdbc.update("INSERT INTO copy_attempt(order_item_id, stage, code, "
+                + "retryable, detail) VALUES (?, 'upload', 'S3_ERROR', true, "
+                + "'minio 503')", itemA);
+
+        var res = get("/api/admin/orders/" + buyerAOrder, op);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<?> items = (List<?>) res.getBody().get("items");
+        Map<?, ?> item = (Map<?, ?>) items.get(0);
+        List<?> copyAttempts = (List<?>) item.get("copyAttempts");
+        assertThat(copyAttempts).hasSize(1);
+        Map<?, ?> att = (Map<?, ?>) copyAttempts.get(0);
+        assertThat(att.get("stage")).isEqualTo("upload");
+        assertThat(att.get("code")).isEqualTo("S3_ERROR");
+        assertThat(att.get("retryable")).isEqualTo(true);
+        assertThat(att.get("createdAt")).isNotNull();
+    }
+
     @Test
     void demoPageIsServedWithoutAuthAndContainsNoObjectKeys() {
         var res = rest().getForEntity("http://localhost:" + port + "/",

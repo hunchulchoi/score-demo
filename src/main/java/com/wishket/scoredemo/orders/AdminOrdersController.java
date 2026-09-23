@@ -117,6 +117,21 @@ public class AdminOrdersController {
         } else {
             item.put("copy", null);
         }
+
+        // M3-1: 생성 파이프라인의 단계별 실패 기록 — 실패 사유/재시도 가능 여부
+        item.put("copyAttempts", jdbc.queryForList(
+                "SELECT stage, code, retryable, detail, created_at "
+                        + "FROM copy_attempt WHERE order_item_id = ? ORDER BY id",
+                itemId)
+                .stream().map(a -> {
+                    var v = new java.util.LinkedHashMap<String, Object>();
+                    v.put("stage", a.get("stage"));
+                    v.put("code", a.get("code"));
+                    v.put("retryable", a.get("retryable"));
+                    v.put("detail", a.get("detail"));
+                    v.put("createdAt", OrdersController.iso(a.get("created_at")));
+                    return (Map<String, Object>) v;
+                }).toList());
         return item;
     }
 }

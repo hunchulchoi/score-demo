@@ -54,7 +54,9 @@ public class DownloadController {
                 try (var in = r.stream()) {
                     in.transferTo(res.getOutputStream());
                 } catch (IOException e) {
-                    // 클라이언트 중단 — 카운트는 응답 시작에 이미 차감됨
+                    // 클라이언트 중단 — 카운트는 응답 시작에 이미 차감됨.
+                    // M3-1: 스트리밍 실패를 감사에 기록한다
+                    downloads.recordStreamFailure(r.decision().entitlementId());
                     log.debug("다운로드 스트림 중단 item={}: {}", itemId,
                             e.getMessage());
                 }
