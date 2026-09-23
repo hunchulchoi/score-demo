@@ -11,13 +11,16 @@ import org.springframework.stereotype.Component;
 public class SeedRunner implements ApplicationRunner {
 
     private final SeedService seedService;
+    private final DemoDataSeeder demoDataSeeder;
 
-    public SeedRunner(SeedService seedService) {
+    public SeedRunner(SeedService seedService, DemoDataSeeder demoDataSeeder) {
         this.seedService = seedService;
+        this.demoDataSeeder = demoDataSeeder;
     }
 
     @Override
     public void run(ApplicationArguments args) {
         seedService.run();
+        demoDataSeeder.run();
     }
 }

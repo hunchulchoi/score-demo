@@ -35,6 +35,9 @@ class HealthEndpointTest {
     @MockitoBean
     S3Client s3Client;
 
+    @MockitoBean
+    org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     @Test
     void healthIsUpAndIncludesMinioComponent() {
         when(s3Client.headBucket(any(HeadBucketRequest.class)))

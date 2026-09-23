@@ -55,6 +55,18 @@ docker compose -f compose.yaml -f compose.local.yaml up --build -d
 2. 익명 HTTP로 원본/사본 버킷 목록·객체 접근 시 403 AccessDenied
 3. `docker compose down` → `up` 재기동 뒤에도 DB 행과 객체 유지
 
+## 데모 계정 (합성 — 실계정 아님)
+
+세션 로그인 `POST /api/auth/login` (`{"username","password"}`), HttpOnly+SameSite=Strict 쿠키.
+
+| 계정 | 역할 | 기본 비밀번호 | 접근 범위 |
+|---|---|---|---|
+| `buyer-a` | BUYER | `buyer-a-demo-pw` | `GET /api/orders`, `/api/orders/{id}`(본인만), `/api/me` |
+| `buyer-b` | BUYER | `buyer-b-demo-pw` | 동일 |
+| `operator` | OPERATOR | `operator-demo-pw` | `/api/admin/**` |
+
+타인 주문·운영자 API는 403/404, 미인증은 401. 비밀번호는 `DEMO_*_PASSWORD` env로 재정의 가능. 데모 주문은 `SEED_ENABLED=true` 시드 시 자동 생성(buyer-a→prod-score-001, buyer-b→prod-score-002).
+
 ## 환경 변수
 
 `.env` (gitignore 대상, 실비밀값) — `.env.example` 참조:

@@ -1,0 +1,227 @@
+package com.wishket.scoredemo.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * M0-4 인증/인가 통합 테스트:
+ * 미인증 거부, buyer-A가 buyer-B 주문·운영자 API 접근 거부(IDOR), operator 분리.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
+class AuthzIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:17-alpine");
+
+    @org.springframework.boot.test.web.server.LocalServerPort
+    int port;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    // 매 요청마다 새 클라이언트 — 쿠키가 테스트 간 새지 않도록
+    private TestRestTemplate rest() {
+        return new TestRestTemplate();
+    }
+
+    long buyerAOrder;
+    long buyerBOrder;
+
+    @BeforeEach
+    void seedDemoOrders() {
+        jdbc.update("DELETE FROM download_attempt");
+        jdbc.update("DELETE FROM entitlement");
+        jdbc.update("DELETE FROM watermarked_copy");
+        jdbc.update("DELETE FROM order_item");
+        jdbc.update("DELETE FROM orders");
+        jdbc.update("DELETE FROM asset");
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('prod-score-001', 'originals/a.pdf', 1, 'sha')");
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('prod-score-002', 'originals/b.pdf', 1, 'sha')");
+        buyerAOrder = jdbc.queryForObject(
+                "INSERT INTO orders(buyer_id, status) VALUES ('buyer-a', 'paid') RETURNING id",
+                Long.class);
+        buyerBOrder = jdbc.queryForObject(
+                "INSERT INTO orders(buyer_id, status) VALUES ('buyer-b', 'paid') RETURNING id",
+                Long.class);
+        jdbc.update("INSERT INTO order_item(order_id, product_id) VALUES (?, 'prod-score-001')",
+                buyerAOrder);
+        jdbc.update("INSERT INTO order_item(order_id, product_id) VALUES (?, 'prod-score-002')",
+                buyerBOrder);
+    }
+
+    private String login(String username, String password) {
+        var res = rest().postForEntity("http://localhost:" + port + "/api/auth/login",
+                Map.of("username", username, "password", password), Map.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<String> cookies = res.getHeaders().get(HttpHeaders.SET_COOKIE);
+        assertThat(cookies).isNotEmpty();
+        String cookie = cookies.get(0);
+        // 세션 쿠키는 HttpOnly + SameSite
+        assertThat(cookie).contains("HttpOnly");
+        assertThat(cookie).contains("SameSite=Strict");
+        return cookie.split(";")[0];
+    }
+
+    private org.springframework.http.ResponseEntity<Map> get(String path, String cookie) {
+        var headers = new HttpHeaders();
+        if (cookie != null) {
+            headers.add(HttpHeaders.COOKIE, cookie);
+        }
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        return rest().exchange("http://localhost:" + port + path,
+                HttpMethod.GET, new HttpEntity<>(headers), Map.class);
+    }
+
+    @Test
+    void unauthenticatedRequestsAreRejected() {
+        assertThat(get("/api/orders", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/orders/1", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/admin/orders", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/me", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void wrongPasswordIsRejected() {
+        var res = rest().postForEntity("http://localhost:" + port + "/api/auth/login",
+                Map.of("username", "buyer-a", "password", "wrong"), Map.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void unknownUserIsRejected() {
+        var res = rest().postForEntity("http://localhost:" + port + "/api/auth/login",
+                Map.of("username", "ghost", "password", "x"), Map.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void malformedLoginBodyIsNotServerError() {
+        for (Map<String, String> body : List.of(
+                Map.<String, String>of(), Map.of("username", "buyer-a"),
+                Map.of("username", " ", "password", "x"))) {
+            var res = rest().postForEntity("http://localhost:" + port + "/api/auth/login",
+                    body, Map.class);
+            assertThat(res.getStatusCode())
+                    .as("body %s", body)
+                    .isIn(HttpStatus.UNAUTHORIZED, HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    @Test
+    void crossSiteStateChangingRequestIsRejected() {
+        var headers = new HttpHeaders();
+        headers.add("Sec-Fetch-Site", "cross-site");
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        var res = rest().exchange("http://localhost:" + port + "/api/auth/login",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("username", "buyer-a",
+                        "password", "buyer-a-demo-pw"), headers), Map.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void buyerSeesOnlyOwnOrders() {
+        String cookie = login("buyer-a", "buyer-a-demo-pw");
+
+        var me = get("/api/me", cookie);
+        assertThat(me.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(me.getBody()).containsEntry("username", "buyer-a");
+
+        var orders = get("/api/orders", cookie);
+        assertThat(orders.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<?> body = (List<?>) orders.getBody().get("orders");
+        assertThat(body).hasSize(1);
+        assertThat(((Map<?, ?>) body.get(0)).get("id").toString())
+                .isEqualTo(String.valueOf(buyerAOrder));
+    }
+
+    @Test
+    void buyerCannotReadOtherBuyersOrder_Idor() {
+        String cookieA = login("buyer-a", "buyer-a-demo-pw");
+        String cookieB = login("buyer-b", "buyer-b-demo-pw");
+
+        // 양방향 IDOR — 타인 주문은 존재 여부를 새지 않게 404로 통일
+        assertThat(get("/api/orders/" + buyerBOrder, cookieA).getStatusCode())
+                .as("buyer-a → buyer-b 주문").isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(get("/api/orders/" + buyerAOrder, cookieB).getStatusCode())
+                .as("buyer-b → buyer-a 주문").isEqualTo(HttpStatus.NOT_FOUND);
+
+        // 자기 주문과 존재하지 않는 주문 구분
+        assertThat(get("/api/orders/" + buyerAOrder, cookieA).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(get("/api/orders/999999", cookieA).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void buyerCannotAccessOperatorApi() {
+        String cookie = login("buyer-a", "buyer-a-demo-pw");
+        assertThat(get("/api/admin/orders", cookie).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void operatorCanAccessOperatorApiButNotBuyerOrders() {
+        String cookie = login("operator", "operator-demo-pw");
+
+        var admin = get("/api/admin/orders", cookie);
+        assertThat(admin.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<?> orders = (List<?>) admin.getBody().get("orders");
+        var buyerIds = orders.stream()
+                .map(o -> ((Map<?, ?>) o).get("buyer_id").toString()).toList();
+        assertThat(buyerIds).containsExactlyInAnyOrder("buyer-a", "buyer-b");
+
+        // 운영자는 buyer 전용 경로에 접근 못함(역할 분리)
+        assertThat(get("/api/orders", cookie).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(get("/api/orders/" + buyerAOrder, cookie).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        // me/logout은 인증된 모든 역할에 개방
+        assertThat(get("/api/me", cookie).getStatusCode()).isEqualTo(HttpStatus.OK);
+        var headers = new HttpHeaders();
+        headers.add(HttpHeaders.COOKIE, cookie);
+        assertThat(rest().exchange("http://localhost:" + port + "/api/auth/logout",
+                HttpMethod.POST, new HttpEntity<>(headers), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void logoutInvalidatesSession() {
+        String cookie = login("buyer-a", "buyer-a-demo-pw");
+        var headers = new HttpHeaders();
+        headers.add(HttpHeaders.COOKIE, cookie);
+        var res = rest().exchange("http://localhost:" + port + "/api/auth/logout",
+                HttpMethod.POST, new HttpEntity<>(headers), Map.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(get("/api/orders", cookie).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+}

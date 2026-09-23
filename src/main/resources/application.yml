@@ -1,5 +1,12 @@
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: strict
+        # HTTPS 배포 시 COOKIE_SECURE=true (로컬 HTTP 데모 기본값 false)
+        secure: ${COOKIE_SECURE:false}
 
 spring:
   application:
@@ -22,6 +29,11 @@ management:
         enabled: true
 
 score:
+  demo:
+    # 합성 데모 계정 비밀번호 — 실 운영값이 아니며 env로만 재정의
+    buyer-a-password: ${DEMO_BUYER_A_PASSWORD:buyer-a-demo-pw}
+    buyer-b-password: ${DEMO_BUYER_B_PASSWORD:buyer-b-demo-pw}
+    operator-password: ${DEMO_OPERATOR_PASSWORD:operator-demo-pw}
   seed:
     # 기동 시 합성 샘플을 originals 버킷 + asset 테이블에 시드(멱등)
     enabled: ${SEED_ENABLED:false}
