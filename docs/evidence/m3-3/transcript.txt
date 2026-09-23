@@ -1,0 +1,34 @@
+== M3-3 E2E 시연 — http://localhost:8080 → docs/evidence/m3-3 ==
+PASS  0  GET /actuator/health → 200
+PASS  1  미인증 GET /api/orders → 401
+PASS  2  로그인 buyer-a/buyer-b/operator → 200, HttpOnly+SameSite=Strict 쿠키, 역할 확인
+PASS  3  시드 pending 주문 탐색 — A: order=17 item=23 / B: order=18 item=25
+PASS  4  승인 전 다운로드 → 403 ORDER_NOT_PAID
+PASS  5  payment.approved → order=17 paid, entitlement 생성
+PASS  6  주문 상세 → paid, entitlement active, 남은 5/5
+PASS  7  다운로드 → 200, 워터마크: TRC-B12CD504ADEE  |  2026-09-23
+PASS  8  카운트 차감 → 남은 4/5
+PASS  9  구매자B 다운로드 → 워터마크 TRC-53C8D41D3AA5  |  2026-09-23 (A와 상이)
+PASS  10 IDOR A→B 다운로드 → 404
+PASS  11 5회 소진 후 추가 요청 → 403 ENTITLEMENT_EXHAUSTED
+    item=1 order=1 → HTTP 403 {"code":"ENTITLEMENT_EXHAUSTED"}
+    item=3 order=3 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=4 order=3 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=8 order=6 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=9 order=7 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=10 order=8 → HTTP 403 {"code":"ENTITLEMENT_EXPIRED"}
+    item=11 order=9 → HTTP 403 {"code":"ENTITLEMENT_EXHAUSTED"}
+    item=12 order=10 → HTTP 403 {"code":"ENTITLEMENT_EXHAUSTED"}
+    item=14 order=11 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=15 order=11 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=17 order=13 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=18 order=13 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=20 order=15 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=21 order=15 → HTTP 403 {"code":"ORDER_NOT_PAID"}
+    item=23 order=17 → HTTP 403 {"code":"ENTITLEMENT_EXHAUSTED"}
+PASS  12 거부 사유 재현 — 관측 코드: ENTITLEMENT_EXHAUSTED ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ENTITLEMENT_EXPIRED ENTITLEMENT_EXHAUSTED ENTITLEMENT_EXHAUSTED ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ORDER_NOT_PAID ENTITLEMENT_EXHAUSTED
+PASS  13 payment.cancelled → refunded, 재요청 → 403 ORDER_NOT_PAID
+PASS  14 운영자 상세 → 시도 이력 확인, 객체 키 미노출
+PASS  15 사본 존재 — copy.status=ready (생성 시 headObject 검증 + 스트리밍 실바이트)
+PASS  16 원본/사본 렌더 PNG 저장 (가능한 경우)
+== 완료 — 증빙: docs/evidence/m3-3 ==
