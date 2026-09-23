@@ -19,6 +19,7 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-score-demo-local-secret}
       S3_BUCKET_ORIGINALS: ${S3_BUCKET_ORIGINALS:-score-demo-originals}
       S3_BUCKET_COPIES: ${S3_BUCKET_COPIES:-score-demo-copies}
+      SEED_ENABLED: ${SEED_ENABLED:-true}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

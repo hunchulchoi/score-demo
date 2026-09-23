@@ -1,0 +1,123 @@
+[ {
+  "productId" : "prod-score-001",
+  "file" : "etude-single.pdf",
+  "objectKey" : "originals/etude-single.pdf",
+  "version" : 1,
+  "sha256" : "d22362f977b75516aeaff400cf5e5e74397174e6eb8cde8d745f943b58dd6867",
+  "pageCount" : 1,
+  "pages" : [ {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "단일 페이지 세로 A4"
+}, {
+  "productId" : "prod-score-002",
+  "file" : "sonata-multi.pdf",
+  "objectKey" : "originals/sonata-multi.pdf",
+  "version" : 1,
+  "sha256" : "270b8b70e82ca9da7bb1795be67f86027a6d97c524ec531121c01f3ede251e2f",
+  "pageCount" : 3,
+  "pages" : [ {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  }, {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  }, {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "3페이지 세로 A4"
+}, {
+  "productId" : "prod-score-003",
+  "file" : "march-landscape.pdf",
+  "objectKey" : "originals/march-landscape.pdf",
+  "version" : 1,
+  "sha256" : "c77e3624acf59fa755e8f86d05475c557e71a96f47886361bf7404bb62e18cc6",
+  "pageCount" : 2,
+  "pages" : [ {
+    "width" : 841.8897705078125,
+    "height" : 595.275634765625,
+    "rotation" : 0
+  }, {
+    "width" : 841.8897705078125,
+    "height" : 595.275634765625,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-right",
+  "description" : "가로 A4 2페이지"
+}, {
+  "productId" : "prod-score-004",
+  "file" : "waltz-rotated.pdf",
+  "objectKey" : "originals/waltz-rotated.pdf",
+  "version" : 1,
+  "sha256" : "257767efbcb583c184b93dccc7260e5c11e1aeb5e83dfb580b0c6172fecdc387",
+  "pageCount" : 2,
+  "pages" : [ {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 90
+  }, {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 180
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "페이지별 회전 90/180도"
+}, {
+  "productId" : "prod-score-005",
+  "file" : "cover-with-image.pdf",
+  "objectKey" : "originals/cover-with-image.pdf",
+  "version" : 1,
+  "sha256" : "20e68f256fa1df02b968242a464ab48b0248d594ff958e27505e7a8bfad961e8",
+  "pageCount" : 2,
+  "pages" : [ {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  }, {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "텍스트+이미지 혼합"
+}, {
+  "productId" : "prod-score-006",
+  "file" : "letter-size.pdf",
+  "objectKey" : "originals/letter-size.pdf",
+  "version" : 1,
+  "sha256" : "12551973c51c5d674dc754da44e76e2ee706b8ba01a7b2c7656413c8d3918e2c",
+  "pageCount" : 1,
+  "pages" : [ {
+    "width" : 612.0,
+    "height" : 792.0,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "Letter 크기 단일 페이지"
+}, {
+  "productId" : "prod-score-007",
+  "file" : "mixed-sizes.pdf",
+  "objectKey" : "originals/mixed-sizes.pdf",
+  "version" : 1,
+  "sha256" : "a82aa041570dd4e3e632273afb5f6b35430e2db511e36bbd411ff19e9e4f3ba0",
+  "pageCount" : 2,
+  "pages" : [ {
+    "width" : 595.275634765625,
+    "height" : 841.8897705078125,
+    "rotation" : 0
+  }, {
+    "width" : 841.8897705078125,
+    "height" : 595.275634765625,
+    "rotation" : 0
+  } ],
+  "watermarkAnchor" : "footer-center",
+  "description" : "페이지마다 크기가 다른 파일(2p는 가로)"
+} ]

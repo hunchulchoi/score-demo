@@ -27,6 +27,7 @@ dependencies {
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.springframework.boot:spring-boot-flyway'
     implementation 'org.flywaydb:flyway-database-postgresql'
+    implementation 'org.apache.pdfbox:pdfbox:3.0.7'
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -40,6 +41,13 @@ dependencies {
 
 tasks.named('bootJar') {
     archiveFileName = 'app.jar'
+}
+
+tasks.register('generateSamples', JavaExec) {
+    description = '합성 악보 PDF 샘플과 manifest.json을 src/main/resources/samples에 생성'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.wishket.scoredemo.seed.SamplePdfGenerator'
+    args = ['src/main/resources/samples']
 }
 
 tasks.named('test') {
