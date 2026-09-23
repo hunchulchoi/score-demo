@@ -17,7 +17,10 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.util.Matrix;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+
+import com.wishket.scoredemo.quality.PdfInputGuard;
 
 /**
  * 주문 단위 사본에 페이지별 추적 워터마크를 입힌다(M1-1).
@@ -39,6 +42,17 @@ public class WatermarkService {
     private static final float FOOTER_Y = 14f;
     private static final float MARGIN_X = 16f;
 
+    private final PdfInputGuard inputGuard;
+
+    public WatermarkService() {
+        this(new PdfInputGuard());
+    }
+
+    @Autowired
+    public WatermarkService(PdfInputGuard inputGuard) {
+        this.inputGuard = inputGuard;
+    }
+
     public byte[] apply(byte[] originalPdf, String traceId, LocalDate purchasedAt)
             throws IOException {
         return apply(originalPdf, traceId, purchasedAt, Anchor.FOOTER_CENTER);
@@ -46,7 +60,6 @@ public class WatermarkService {
 
     public byte[] apply(byte[] originalPdf, String traceId, LocalDate purchasedAt,
             Anchor anchor) throws IOException {
-        Objects.requireNonNull(originalPdf, "originalPdf");
         Objects.requireNonNull(purchasedAt, "purchasedAt");
         if (traceId == null || !TRACE_ID.matcher(traceId).matches()) {
             throw new IllegalArgumentException(
@@ -54,11 +67,10 @@ public class WatermarkService {
         }
         String line = traceId + "  |  " + purchasedAt;
         Objects.requireNonNull(anchor, "anchor");
+        // M1-4: 위험/비지원 입력은 여기서 거부 (null 포함 — EMPTY로 통일)
+        inputGuard.check(originalPdf);
 
         try (PDDocument doc = Loader.loadPDF(originalPdf)) {
-            if (doc.getNumberOfPages() == 0) {
-                throw new IllegalArgumentException("빈 PDF는 워터마크 대상이 아닙니다");
-            }
             PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             float textWidth = font.getStringWidth(line) / 1000f * FONT_SIZE;
             var alpha = new PDExtendedGraphicsState();

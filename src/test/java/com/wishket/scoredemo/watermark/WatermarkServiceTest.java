@@ -251,8 +251,10 @@ class WatermarkServiceTest {
             empty = baos.toByteArray();
         }
         byte[] e = empty;
+        // M1-4 입력 가드가 페이지 없는 PDF를 거부한다
         assertThatThrownBy(() -> service.apply(e, TRACE, PURCHASED))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(com.wishket.scoredemo.quality
+                        .PdfInputGuard.PdfRejectedException.class);
     }
 
     @Test
@@ -265,6 +267,18 @@ class WatermarkServiceTest {
     @Test
     void failsOnUnreadablePdf() {
         assertThatThrownBy(() -> service.apply("not a pdf".getBytes(), TRACE, PURCHASED))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(com.wishket.scoredemo.quality
+                        .PdfInputGuard.PdfRejectedException.class)
+                .extracting("reason")
+                .isEqualTo(com.wishket.scoredemo.quality.PdfInputGuard
+                        .PdfRejectedException.Reason.NOT_PDF);
+    }
+
+    @Test
+    void rejectsNullAndEncryptedInputThroughGuard() {
+        // M1-4: apply는 가드를 통과한 입력만 처리한다 — 부분 산출물을 만들지 않는다
+        assertThatThrownBy(() -> service.apply(null, TRACE, PURCHASED))
+                .isInstanceOf(com.wishket.scoredemo.quality
+                        .PdfInputGuard.PdfRejectedException.class);
     }
 }
