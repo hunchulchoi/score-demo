@@ -23,8 +23,16 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation platform('software.amazon.awssdk:bom:2.46.7')
     implementation 'software.amazon.awssdk:s3'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'org.springframework.boot:spring-boot-flyway'
+    implementation 'org.flywaydb:flyway-database-postgresql'
+    runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation platform('org.testcontainers:testcontainers-bom:1.21.3')
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'org.testcontainers:junit-jupiter'
     testImplementation 'org.springframework.boot:spring-boot-resttestclient'
     testImplementation 'org.springframework.boot:spring-boot-starter-restclient'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -36,4 +44,9 @@ tasks.named('bootJar') {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // colima: Testcontainers(ryuk)는 VM 내부의 /var/run/docker.sock을 마운트해야 한다
+    def colimaSock = "${System.getProperty('user.home')}/.colima/default/docker.sock"
+    if (new File(colimaSock).exists()) {
+        environment 'TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE', '/var/run/docker.sock'
+    }
 }

@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: score-demo
+  flyway:
+    # 비어 있지 않은 dev DB에 이력 테이블을 만들 때만 FLYWAY_BASELINE_ON_MIGRATE=true로 명시 opt-in.
+    # 기본값 false — 임의 DB 주소가 들어와도 앱 시작만으로 스키마를 바꾸지 않는다.
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}
+    baseline-version: 0
 
 management:
   endpoints:
