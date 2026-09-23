@@ -123,6 +123,31 @@ class AuthzIntegrationTest {
         var st = get("/api/admin/cafe24/status", op);
         assertThat(st.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(st.getBody().get("connected")).isEqualTo(false);
+
+        // M4-2 상품 동기화 경로도 같은 인가 규칙
+        assertThat(get("/api/admin/cafe24/products", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/admin/cafe24/products", buyer).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var list = get("/api/admin/cafe24/products", op);
+        assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(list.getBody()).containsKey("mappings");
+        // POST도 미인증/구매자 차단
+        var headers = new HttpHeaders();
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/cafe24/products/sync",
+                HttpMethod.POST, new HttpEntity<>(headers), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        headers.add(HttpHeaders.COOKIE, buyer);
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/cafe24/products/sync",
+                HttpMethod.POST, new HttpEntity<>(headers), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(rest().exchange("http://localhost:" + port
+                        + "/api/admin/cafe24/products/cleanup",
+                HttpMethod.POST, new HttpEntity<>(headers), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     @Test
