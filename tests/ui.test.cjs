@@ -1,0 +1,85 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '../src/main/resources/static');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const script = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+
+function ui() {
+  const nodes = new Map();
+  const document = {
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, { hidden: false, textContent: '', innerHTML: '', value: '', addEventListener() {}, querySelectorAll() { return []; } });
+      return nodes.get(id);
+    },
+  };
+  const context = vm.createContext({ document, fetch: async () => ({ status: 401, ok: false, json: async () => ({}) }), location: {}, setTimeout, URL, console });
+  vm.runInContext(script, context);
+  return { context, nodes };
+}
+
+test('the page gives login, orders, and download results clear accessible landmarks', () => {
+  assert.match(html, /<main\b/);
+  assert.match(html, /<form[^>]+id="login-form"/);
+  assert.match(html, /id="login-error"[^>]*role="alert"/);
+  assert.match(html, /id="order-detail"[^>]*aria-live="polite"/);
+  assert.match(html, /id="admin-detail"[^>]*aria-live="polite"/);
+  assert.match(html, /합성 데이터/);
+});
+
+test('order statuses and download eligibility have useful Korean labels', () => {
+  const { context } = ui();
+  assert.equal(vm.runInContext("statusLabel('paid')", context), '결제 완료');
+  assert.equal(vm.runInContext("statusLabel('refunded')", context), '환불 완료');
+  assert.equal(vm.runInContext("canDownload({status:'paid'}, {status:'active',remainingDownloads:2}, 'ready')", context), true);
+  assert.equal(vm.runInContext("canDownload({status:'paid'}, {status:'active',remainingDownloads:2}, null)", context), true);
+  assert.equal(vm.runInContext("canDownload({status:'pending'}, {status:'active',remainingDownloads:2}, 'ready')", context), false);
+  assert.equal(vm.runInContext("canDownload({status:'paid'}, {status:'active',remainingDownloads:0}, 'ready')", context), false);
+});
+
+test('empty buyer orders explain what happened', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => ({ status: 200, ok: true, json: async () => ({ orders: [] }) });
+  await vm.runInContext('loadBuyerOrders()', context);
+  assert.match(nodes.get('orders').innerHTML, /주문 내역이 없습니다/);
+});
+
+test('blocked demo orders still let users inspect the server rejection', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => ({ status: 200, ok: true, json: async () => ({
+    id: 7, status: 'pending', createdAt: '2026-09-25T10:00:00Z',
+    items: [{ id: 3, productId: 'demo-score', copyStatus: null, entitlement: null }],
+  }) });
+  await vm.runInContext("loadBuyerOrder('7')", context);
+  assert.match(nodes.get('order-detail').innerHTML, /거부 결과 확인/);
+  assert.doesNotMatch(nodes.get('order-detail').innerHTML, /data-iid="3" disabled/);
+});
+
+test('operator detail shows copy creation failures and retryability', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => ({ status: 200, ok: true, json: async () => ({
+    id: 8, buyerId: 'buyer-a', status: 'paid', createdAt: '2026-09-25T10:00:00Z',
+    items: [{ id: 4, productId: 'demo-score', entitlement: null, copy: null, attempts: [],
+      copyAttempts: [{ stage: 'UPLOAD', code: 'STORAGE_ERROR', retryable: true, detail: 'test failure', createdAt: '2026-09-25T10:00:00Z' }] }],
+  }) });
+  await vm.runInContext("loadAdminOrder('8')", context);
+  assert.match(nodes.get('admin-detail').innerHTML, /사본 생성 이력/);
+  assert.match(nodes.get('admin-detail').innerHTML, /STORAGE_ERROR/);
+  assert.match(nodes.get('admin-detail').innerHTML, /재시도 가능/);
+});
+
+test('late buyer detail responses cannot replace a newer selection', async () => {
+  const { context, nodes } = ui();
+  let releaseFirst;
+  context.fetch = (url) => url.endsWith('/1')
+    ? new Promise((resolve) => { releaseFirst = () => resolve({ status: 200, ok: true, json: async () => ({ id: 1, status: 'paid', createdAt: '', items: [] }) }); })
+    : Promise.resolve({ status: 200, ok: true, json: async () => ({ id: 2, status: 'paid', createdAt: '', items: [] }) });
+  const first = vm.runInContext("loadBuyerOrder('1')", context);
+  await vm.runInContext("loadBuyerOrder('2')", context);
+  releaseFirst();
+  await first;
+  assert.match(nodes.get('order-detail').innerHTML, /ORDER \/ 2/);
+});

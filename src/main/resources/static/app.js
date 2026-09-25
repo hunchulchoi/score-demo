@@ -1,172 +1,196 @@
-// M2-5 최소 시연 화면 — 세션 로그인 후 역할에 따라 구매자/운영자 뷰를 렌더링.
-// 모든 데이터는 /api/** 인증 JSON에서 온다. 객체 키·직접 URL은 사용하지 않는다.
-
+// 합성 데이터 시연 UI. 데이터와 PDF는 인증된 /api/** 응답에서만 가져온다.
 const $ = (id) => document.getElementById(id);
-
-async function api(path, opts) {
-  const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts));
-  return res;
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g,
+  (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const dateLabel = (value) => value ? String(value).slice(0, 10) : '—';
+const dateTimeLabel = (value) => value ? String(value).replace('T', ' ').slice(0, 19) : '—';
+const STATUS_LABELS = { paid: '결제 완료', pending: '결제 대기', refunded: '환불 완료', canceled: '취소', cancelled: '취소', active: '사용 가능', revoked: '권한 회수', expired: '기간 만료', exhausted: '횟수 소진', ready: '준비 완료', generating: '생성 중', failed: '생성 실패' };
+function statusLabel(value) { return STATUS_LABELS[String(value ?? '').toLowerCase()] || String(value ?? '상태 없음'); }
+function statusTone(value) {
+  const status = String(value ?? '').toLowerCase();
+  if (['refunded', 'canceled', 'cancelled', 'revoked', 'expired', 'exhausted', 'failed'].includes(status)) return 'negative';
+  if (['pending', 'generating'].includes(status)) return 'pending';
+  if (['paid', 'active', 'ready'].includes(status)) return '';
+  return 'neutral';
 }
+function badge(value) { return `<span class="status-badge ${statusTone(value)}">${esc(statusLabel(value))}</span>`; }
+function canDownload(order, entitlement) {
+  return order.status === 'paid' && entitlement?.status === 'active' &&
+    Number(entitlement.remainingDownloads) > 0 &&
+    (!entitlement.expiresAt || new Date(entitlement.expiresAt).getTime() > Date.now());
+}
+const DECISION_LABEL = {
+  ORDER_NOT_PAID: '결제가 완료되지 않았거나 주문이 취소되었습니다.', ENTITLEMENT_MISSING: '다운로드 권한이 없습니다.',
+  ENTITLEMENT_REVOKED: '환불로 권한이 회수되었습니다.', ENTITLEMENT_EXPIRED: '다운로드 기간이 만료되었습니다.',
+  ENTITLEMENT_EXHAUSTED: '다운로드 횟수를 모두 사용했습니다.', ENTITLEMENT_INACTIVE: '권한이 비활성 상태입니다.',
+  DOWNLOAD_LIMIT_EXCEEDED: '다운로드 횟수를 초과했습니다.', COPY_NOT_READY: '사본을 준비 중입니다. 잠시 후 다시 시도해 주세요.',
+  STORAGE_ERROR: '저장소에 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.', NOT_FOUND: '주문 또는 악보 항목을 찾을 수 없습니다.',
+};
+let selectedBuyerOrder = null;
+let selectedAdminOrder = null;
+let buyerDetailRequest = 0;
+let adminDetailRequest = 0;
 
+async function api(path, opts) { return fetch(path, Object.assign({ credentials: 'same-origin' }, opts)); }
 async function apiJson(path) {
-  const res = await api(path);
-  if (!res.ok) return { _status: res.status, _body: await res.json().catch(() => ({})) };
-  return { _status: res.status, _body: await res.json() };
+  const response = await api(path);
+  return { status: response.status, body: await response.json().catch(() => ({})) };
 }
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-// ---------- 로그인 ----------
-
-$('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('login-error').textContent = '';
-  const res = await api('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }),
+function errorBox(message) { return `<div class="error-state" role="alert">${esc(message)}</div>`; }
+function loading(box) { box.innerHTML = '<div class="loading-state" aria-label="불러오는 중"></div>'; }
+function markSelected(containerId, orderId) {
+  $(containerId).querySelectorAll('[data-oid]').forEach((button) => {
+    const selected = button.dataset.oid === String(orderId);
+    button.classList.toggle('is-selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
   });
-  if (!res.ok) {
-    $('login-error').textContent = '로그인 실패 — 계정을 확인하세요.';
-    return;
-  }
-  boot();
+}
+function orderButton(order, admin = false) {
+  return `<button class="order-item" type="button" data-oid="${esc(order.id)}" aria-pressed="false">
+    <span class="order-item-main"><span class="order-item-name">주문 #${esc(order.id)}</span>
+    <span class="order-item-sub">${admin ? `${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt || order.created_at))}</span></span>
+    <span class="order-item-end">${badge(order.status)}<span class="order-arrow" aria-hidden="true">↗</span></span></button>`;
+}
+function detailHead(order, admin = false) {
+  return `<div class="detail-head"><p class="detail-kicker">ORDER / ${esc(order.id)}</p>
+    <h3>주문 #${esc(order.id)} ${badge(order.status)}</h3>
+    <p>${admin ? `구매자 ${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt))} · 악보 ${order.items.length}건</p></div>`;
+}
+
+$('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('login-form').querySelector('button[type="submit"]');
+  $('login-error').textContent = '';
+  button.disabled = true;
+  button.textContent = '로그인 중…';
+  try {
+    const response = await api('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) });
+    if (!response.ok) { $('login-error').textContent = '로그인할 수 없습니다. 계정과 비밀번호를 확인해 주세요.'; return; }
+    await boot();
+  } catch (_) { $('login-error').textContent = '연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'; }
+  finally { button.disabled = false; button.innerHTML = '로그인 <span aria-hidden="true">↗</span>'; }
 });
 
 async function boot() {
-  const me = await apiJson('/api/me');
-  if (me._status !== 200) return; // 미로그인 — 로그인 폼 유지
+  let me;
+  try { me = await apiJson('/api/me'); } catch (_) { return; }
+  if (me.status !== 200) return;
   $('login-view').hidden = true;
-  // /api/me는 authorities를 "ROLE_*" 문자열 배열로 돌려준다
-  const roles = me._body.roles || [];
-  const roleLabel = roles.map((r) => r.replace(/^ROLE_/, '')).join(',');
-  $('whoami').innerHTML =
-    `${esc(me._body.username)} (${esc(roleLabel)}) <button id="logout-btn">로그아웃</button>`;
-  $('logout-btn').onclick = async () => {
-    await api('/api/auth/logout', { method: 'POST' });
-    location.reload();
-  };
-  if (roles.includes('ROLE_BUYER')) {
-    $('buyer-view').hidden = false;
-    loadBuyerOrders();
-  } else {
-    $('admin-view').hidden = false;
-    loadAdminOrders();
-  }
+  const roles = me.body.roles || [];
+  const roleLabel = roles.includes('ROLE_BUYER') ? '구매자' : '운영자';
+  $('whoami').innerHTML = `<span><strong>${esc(me.body.username)}</strong> · ${roleLabel}</span><button id="logout-btn" class="logout-button" type="button">로그아웃</button>`;
+  $('logout-btn').addEventListener('click', async () => { await api('/api/auth/logout', { method: 'POST' }); location.reload(); });
+  if (roles.includes('ROLE_BUYER')) { $('buyer-view').hidden = false; await loadBuyerOrders(); }
+  else { $('admin-view').hidden = false; await loadAdminOrders(); }
 }
-
-// ---------- 구매자 뷰 ----------
-
-const DECISION_LABEL = {
-  ORDER_NOT_PAID: '결제 전/환불/취소 — 다운로드 불가',
-  ENTITLEMENT_MISSING: '다운로드 권한 없음',
-  ENTITLEMENT_REVOKED: '권한 회수됨(환불)',
-  ENTITLEMENT_EXPIRED: '다운로드 기간 만료',
-  ENTITLEMENT_EXHAUSTED: '다운로드 횟수 소진',
-  ENTITLEMENT_INACTIVE: '권한 비활성',
-  DOWNLOAD_LIMIT_EXCEEDED: '다운로드 횟수 초과',
-  COPY_NOT_READY: '사본 준비 중 — 잠시 후 재시도',
-  STORAGE_ERROR: '저장소 오류 — 잠시 후 재시도',
-  NOT_FOUND: '주문/항목 없음',
-};
 
 async function loadBuyerOrders() {
-  const r = await apiJson('/api/orders');
-  const box = $('orders');
-  if (r._status !== 200) { box.textContent = '주문 조회 실패'; return; }
-  box.innerHTML = r._body.orders.map((o) =>
-    `<div class="card"><b>주문 #${o.id}</b> <span class="badge">${esc(o.status)}</span>
-     <button data-oid="${o.id}" class="detail-btn">상세</button></div>`).join('');
-  box.querySelectorAll('.detail-btn').forEach((b) =>
-    b.addEventListener('click', () => loadBuyerOrder(b.dataset.oid)));
+  const box = $('orders'); loading(box);
+  try {
+    const result = await apiJson('/api/orders');
+    if (result.status !== 200) { box.innerHTML = errorBox('주문을 불러오지 못했습니다. 페이지를 새로고침해 주세요.'); return; }
+    const orders = result.body.orders || [];
+    $('buyer-count').textContent = `${orders.length} ORDERS`;
+    box.innerHTML = orders.length ? orders.map((order) => orderButton(order)).join('') :
+      '<div class="empty-list"><h3>주문 내역이 없습니다</h3><p>아직 표시할 데모 주문이 없습니다.</p></div>';
+    box.querySelectorAll('[data-oid]').forEach((button) => button.addEventListener('click', () => loadBuyerOrder(button.dataset.oid)));
+    if (selectedBuyerOrder) markSelected('orders', selectedBuyerOrder);
+  } catch (_) { box.innerHTML = errorBox('연결에 실패했습니다. 페이지를 새로고침해 주세요.'); }
 }
-
-async function loadBuyerOrder(orderId) {
-  const r = await apiJson(`/api/orders/${orderId}`);
-  const box = $('order-detail');
-  if (r._status !== 200) { box.textContent = `조회 실패 (${r._status})`; return; }
-  const o = r._body;
-  box.innerHTML = `<h3>주문 #${o.id} — ${esc(o.status)}</h3>` + o.items.map((it) => {
-    const e = it.entitlement;
-    const ent = e
-      ? `권한 <span class="badge">${esc(e.status)}</span> · 남은 횟수 ${e.remainingDownloads}/${e.maxDownloads}` +
-        (e.expiresAt ? ` · 만료 ${esc(e.expiresAt.slice(0, 10))}` : '')
-      : '권한 없음';
-    return `<div class="card">
-      <b>${esc(it.productId)}</b> · 사본 ${esc(it.copyStatus || '-')}<br>${ent}<br>
-      <button data-iid="${it.id}">PDF 다운로드</button>
-      <span class="dl-result" id="dl-${it.id}"></span></div>`;
-  }).join('');
-  box.querySelectorAll('button[data-iid]').forEach((b) =>
-    b.addEventListener('click', () => download(orderId, b.dataset.iid)));
+async function loadBuyerOrder(orderId, feedback) {
+  const request = ++buyerDetailRequest;
+  selectedBuyerOrder = String(orderId);
+  markSelected('orders', orderId);
+  const box = $('order-detail'); loading(box);
+  try {
+    const result = await apiJson(`/api/orders/${encodeURIComponent(orderId)}`);
+    if (request !== buyerDetailRequest) return;
+    if (result.status !== 200) { box.innerHTML = errorBox(`주문을 불러오지 못했습니다. (${result.status})`); return; }
+    const order = result.body;
+    box.innerHTML = `<div class="detail-panel">${detailHead(order)}${order.items.map((item) => {
+      const entitlement = item.entitlement;
+      const allowed = canDownload(order, entitlement);
+      const remaining = entitlement ? `${entitlement.remainingDownloads} / ${entitlement.maxDownloads}회` : '권한 없음';
+      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copyStatus)}</div>
+        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlement.status) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
+        <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 상태</dt><dd>${esc(statusLabel(item.copyStatus))}</dd></div></dl>
+        <div class="item-actions"><button type="button" class="download-button ${allowed ? '' : 'secondary'}" data-iid="${esc(item.id)}">${allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'}</button>
+        <span class="dl-result" id="dl-${esc(item.id)}" role="status"></span></div>
+        ${allowed ? '' : '<p class="notice">다운로드는 제한됩니다. 버튼을 누르면 서버의 거부 사유를 확인할 수 있습니다.</p>'}</article>`;
+    }).join('')}</div>`;
+    box.querySelectorAll('[data-iid]').forEach((button) => button.addEventListener('click', () => download(orderId, button.dataset.iid)));
+    if (feedback) {
+      const slot = $(`dl-${feedback.itemId}`);
+      if (slot) { slot.textContent = feedback.message; slot.className = `dl-result ${feedback.ok ? 'ok' : 'error'}`; }
+    }
+  } catch (_) { if (request === buyerDetailRequest) box.innerHTML = errorBox('연결에 실패했습니다. 다시 시도해 주세요.'); }
 }
-
 async function download(orderId, itemId) {
   const slot = $(`dl-${itemId}`);
-  slot.textContent = '요청 중…';
-  const res = await api(`/api/orders/${orderId}/items/${itemId}/download`);
-  if (res.ok) {
-    const blob = await res.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); // API 응답 blob — 직접 객체 URL 아님
-    a.download = `score-${itemId}.pdf`;
-    a.click();
-    // 다운로드 시작 전 폐기되는 간헐 실패 방지 — 지연 폐기
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    slot.textContent = '다운로드 완료';
-    slot.className = 'dl-result ok';
-  } else {
-    const body = await res.json().catch(() => ({}));
-    const code = body.code || `HTTP ${res.status}`;
-    slot.textContent = `거부: ${DECISION_LABEL[code] || code}`;
+  const button = $('order-detail').querySelector(`[data-iid="${itemId}"]`);
+  button.disabled = true;
+  button.textContent = '다운로드 중…';
+  slot.textContent = 'PDF를 준비하고 있습니다.';
+  try {
+    const response = await api(`/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/download`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const message = DECISION_LABEL[body.code] || `다운로드가 거부되었습니다. (${response.status})`;
+      if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message, ok: false });
+      return;
+    }
+    const blob = await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `score-${itemId}.pdf`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message: '다운로드를 시작했습니다. 남은 횟수가 갱신되었습니다.', ok: true });
+  } catch (_) {
+    slot.textContent = '연결에 실패했습니다. 다시 시도해 주세요.';
     slot.className = 'dl-result error';
+    button.disabled = false;
+    button.textContent = 'PDF 다운로드 ↗';
   }
-  loadBuyerOrder(orderId); // 남은 횟수 갱신
 }
-
-// ---------- 운영자 뷰 ----------
 
 async function loadAdminOrders() {
-  const r = await apiJson('/api/admin/orders');
-  const box = $('admin-orders');
-  if (r._status !== 200) { box.textContent = `조회 실패 (${r._status})`; return; }
-  box.innerHTML = r._body.orders.map((o) =>
-    `<div class="card"><b>#${o.id}</b> ${esc(o.buyerId)}
-     <span class="badge">${esc(o.status)}</span>
-     <button data-oid="${o.id}" class="detail-btn">상세</button></div>`).join('');
-  box.querySelectorAll('.detail-btn').forEach((b) =>
-    b.addEventListener('click', () => loadAdminOrder(b.dataset.oid)));
+  const box = $('admin-orders'); loading(box);
+  try {
+    const result = await apiJson('/api/admin/orders');
+    if (result.status !== 200) { box.innerHTML = errorBox('주문을 불러오지 못했습니다.'); return; }
+    const orders = result.body.orders || [];
+    $('admin-count').textContent = `${orders.length} ORDERS`;
+    box.innerHTML = orders.length ? orders.map((order) => orderButton(order, true)).join('') :
+      '<div class="empty-list"><h3>주문 내역이 없습니다</h3><p>아직 표시할 데모 주문이 없습니다.</p></div>';
+    box.querySelectorAll('[data-oid]').forEach((button) => button.addEventListener('click', () => loadAdminOrder(button.dataset.oid)));
+    if (selectedAdminOrder) markSelected('admin-orders', selectedAdminOrder);
+  } catch (_) { box.innerHTML = errorBox('연결에 실패했습니다. 페이지를 새로고침해 주세요.'); }
 }
-
 async function loadAdminOrder(orderId) {
-  const r = await apiJson(`/api/admin/orders/${orderId}`);
-  const box = $('admin-detail');
-  if (r._status !== 200) { box.textContent = `조회 실패 (${r._status})`; return; }
-  const o = r._body;
-  box.innerHTML = `<h3>주문 #${o.id} — ${esc(o.buyerId)} / ${esc(o.status)}</h3>` +
-    o.items.map((it) => {
-      const e = it.entitlement;
-      const ent = e
-        ? `entitlement <span class="badge">${esc(e.status)}</span> · ` +
-          `남은 ${e.remainingDownloads}/${e.maxDownloads}` +
-          (e.expiresAt ? ` · 만료 ${esc(e.expiresAt)}` : '') +
-          (e.revokedAt ? ` · 회수 ${esc(e.revokedAt)}` : '')
-        : 'entitlement 없음';
-      const copy = it.copy
-        ? `사본 ${esc(it.copy.status)} v${it.copy.assetVersion} · ${esc(it.copy.generatedAt || '')}`
-        : '사본 없음';
-      const rows = (it.attempts || []).map((a) =>
-        `<tr><td>${esc(a.attemptedAt)}</td><td>${esc(a.decision)}</td><td>${esc(a.reason || '')}</td></tr>`).join('');
-      const table = rows
-        ? `<table><tr><th>시각</th><th>결정</th><th>사유</th></tr>${rows}</table>`
-        : '<p class="muted">시도 이력 없음</p>';
-      return `<div class="card"><b>${esc(it.productId)}</b> (item ${it.id})<br>${ent}<br>${copy}
-        ${table}
-        </div>`;
-    }).join('');
+  const request = ++adminDetailRequest;
+  selectedAdminOrder = String(orderId);
+  markSelected('admin-orders', orderId);
+  const box = $('admin-detail'); loading(box);
+  try {
+    const result = await apiJson(`/api/admin/orders/${encodeURIComponent(orderId)}`);
+    if (request !== adminDetailRequest) return;
+    if (result.status !== 200) { box.innerHTML = errorBox(`주문을 불러오지 못했습니다. (${result.status})`); return; }
+    const order = result.body;
+    box.innerHTML = `<div class="detail-panel">${detailHead(order, true)}${order.items.map((item) => {
+      const entitlement = item.entitlement;
+      const attempts = item.attempts || [];
+      const copyAttempts = item.copyAttempts || [];
+      const rows = attempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.attemptedAt))}</td><td>${esc(attempt.decision)}</td><td>${esc(attempt.reason || '—')}</td></tr>`).join('');
+      const copyRows = copyAttempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.createdAt))}</td><td>${esc(attempt.stage)}</td><td>${esc(attempt.code)}</td><td>${attempt.retryable ? '재시도 가능' : '재시도 불가'}</td></tr>`).join('');
+      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copy?.status)}</div>
+        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlement.status) : '권한 없음'}</dd></div>
+        <div><dt>남은 횟수</dt><dd>${entitlement ? `${esc(entitlement.remainingDownloads)} / ${esc(entitlement.maxDownloads)}회` : '—'}</dd></div>
+        <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 버전</dt><dd>${item.copy ? `v${esc(item.copy.assetVersion)}` : '사본 없음'}</dd></div></dl>
+        <div class="attempts-title">다운로드 시도 이력 · ${attempts.length}건</div>${rows ? `<div class="table-scroll"><table><thead><tr><th scope="col">시각</th><th scope="col">결정</th><th scope="col">사유</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="order-item-sub">아직 기록된 시도가 없습니다.</p>'}
+        <div class="attempts-title">사본 생성 이력 · ${copyAttempts.length}건</div>${copyRows ? `<div class="table-scroll"><table><thead><tr><th scope="col">시각</th><th scope="col">단계</th><th scope="col">오류 코드</th><th scope="col">재시도</th></tr></thead><tbody>${copyRows}</tbody></table></div>` : '<p class="order-item-sub">아직 기록된 생성 실패가 없습니다.</p>'}</article>`;
+    }).join('')}</div>`;
+  } catch (_) { if (request === adminDetailRequest) box.innerHTML = errorBox('연결에 실패했습니다. 다시 시도해 주세요.'); }
 }
-
 boot();
