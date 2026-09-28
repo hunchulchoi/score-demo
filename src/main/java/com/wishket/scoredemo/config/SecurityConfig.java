@@ -74,7 +74,7 @@ public class SecurityConfig {
                         // 카페24 OAuth 리다이렉트 — 인증 대신 단회용 state로 방어
                         // 카페24 웹훅 수신 — 세션 대신 resource.mall_id 검증
                         .requestMatchers("/oauth/cafe24/callback").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/cafe24/webhook")
+                        .requestMatchers(HttpMethod.POST, "/api/cafe24/webhook/*")
                                 .permitAll()
                         .requestMatchers("/api/auth/**", "/api/me").authenticated()
                         .requestMatchers("/api/admin/**").hasRole("OPERATOR")

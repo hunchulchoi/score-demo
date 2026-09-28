@@ -60,6 +60,8 @@ score:
     client-secret: ${CAFE24_CLIENT_SECRET:}
     redirect-uri: ${CAFE24_REDIRECT_URI:}
     scopes: ${CAFE24_SCOPES:mall.read_product,mall.read_order}
-    api-version: ${CAFE24_API_VERSION:2025-03-01}
+    api-version: ${CAFE24_API_VERSION:2026-09-01}
     # cafe24_token 저장 암호화 키 — 비어 있으면 client_secret+mall_id에서 유도
     token-key: ${CAFE24_TOKEN_KEY:}
+    # M4-3 웹훅 수신 URL 시크릿 — 카페24에 등록하는 URL 경로의 마지막 조각
+    webhook-secret: ${CAFE24_WEBHOOK_SECRET:}

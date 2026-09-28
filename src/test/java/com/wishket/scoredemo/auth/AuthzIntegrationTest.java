@@ -163,7 +163,7 @@ class AuthzIntegrationTest {
         var wh = new HttpHeaders();
         wh.setContentType(MediaType.APPLICATION_JSON);
         var res = rest().exchange("http://localhost:" + port
-                        + "/api/cafe24/webhook",
+                        + "/api/cafe24/webhook/any-token",
                 HttpMethod.POST,
                 new HttpEntity<>("{\"event_no\":90025,\"resource\":"
                         + "{\"mall_id\":\"other\"}}", wh), Map.class);

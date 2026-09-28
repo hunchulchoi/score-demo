@@ -38,6 +38,7 @@ public class Cafe24OrderController {
         HttpStatus st = switch (e.code()) {
             case "NOT_CONNECTED", "REAUTH_REQUIRED" -> HttpStatus.CONFLICT;
             case "RATE_LIMITED" -> HttpStatus.TOO_MANY_REQUESTS;
+            case "BAD_DATE_RANGE" -> HttpStatus.BAD_REQUEST;
             default -> HttpStatus.BAD_GATEWAY;
         };
         return ResponseEntity.status(st).body(Map.of("code", e.code()));

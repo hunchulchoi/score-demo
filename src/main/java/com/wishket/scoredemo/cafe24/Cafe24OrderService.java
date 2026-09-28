@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -19,13 +20,17 @@ import org.springframework.web.client.RestClient;
 @Service
 public class Cafe24OrderService {
 
-    /** 응답에 실을 수 있는 필드 화이트리스트(개인정보·주소·연락처 제외). */
+    /** 응답에 실을 수 있는 필드 화이트리스트(개인정보·주소·연락처 제외).
+     *  카페24 버전별 필드명 변형을 후보로 둔다 — 실제 주문 도착 시
+     *  첫 응답에서 교정한다(테스트 fixture로 고정됨). */
     private static final List<String> SAFE_FIELDS = List.of(
             "order_id", "shop_no", "order_status", "order_status_code",
             "payment_status", "payment_method", "payment_method_name",
-            "order_price_amount", "payment_amount", "currency",
-            "paid_date", "order_date", "created_date", "updated_date",
-            "cancelled_date", "refund_status", "is_refunded",
+            "order_price_amount", "payment_amount", "actual_order_amount",
+            "currency", "paid", "canceled", "cancelled",
+            "paid_date", "payment_date", "order_date", "created_date",
+            "updated_date", "cancelled_date", "cancel_date",
+            "refund_status", "is_refunded", "refund_amount",
             "billing_code", "items_count");
 
     private final Cafe24Properties props;
@@ -42,6 +47,10 @@ public class Cafe24OrderService {
     /** 주문 목록. upstream은 start_date+end_date 또는 order_id를 요구한다. */
     public Map<String, Object> listOrders(String startDate, String endDate,
                                           int limit) {
+        if (!validDate(startDate) || !validDate(endDate)) {
+            throw new Cafe24OAuthException("BAD_DATE_RANGE",
+                    "start_date/end_date는 YYYY-MM-DD 형식");
+        }
         String path = "/orders?start_date=" + enc(startDate) + "&end_date="
                 + enc(endDate) + "&limit=" + Math.min(Math.max(limit, 1), 100);
         var r = call(HttpMethod.GET, path, null);
@@ -148,8 +157,8 @@ public class Cafe24OrderService {
                 long wait = 1000;
                 try {
                     if (ra != null) {
-                        wait = Math.min(Long.parseLong(ra.trim()) * 1000,
-                                10_000);
+                        wait = Math.max(0, Math.min(
+                                Long.parseLong(ra.trim()) * 1000, 10_000));
                     }
                 } catch (NumberFormatException ignored) {
                 }
@@ -189,8 +198,13 @@ public class Cafe24OrderService {
         }
     }
 
+    private static boolean validDate(String v) {
+        return v != null && v.matches("\\d{4}-\\d{2}-\\d{2}");
+    }
+
     private static String enc(String v) {
-        return v == null ? "" : v;
+        return v == null ? ""
+                : java.net.URLEncoder.encode(v, StandardCharsets.UTF_8);
     }
 
     private record Resp(int status, Map<String, Object> body,

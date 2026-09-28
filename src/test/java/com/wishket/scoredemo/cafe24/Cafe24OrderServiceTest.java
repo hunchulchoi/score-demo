@@ -44,7 +44,7 @@ class Cafe24OrderServiceTest {
     static final Cafe24Properties PROPS = new Cafe24Properties(
             "testmall", "cid", "csec",
             "https://app.example/oauth/cafe24/callback",
-            "mall.read_order", "2026-09-01", "test-token-key");
+            "mall.read_order", "2026-09-01", "test-token-key", "");
 
     static final String ORDERS =
             "https://testmall.cafe24api.com/api/v2/admin/orders";
@@ -125,12 +125,23 @@ class Cafe24OrderServiceTest {
     }
 
     @Test
+    void invalidDateRangeIsRejectedBeforeUpstream() {
+        assertThatThrownBy(() -> service.listOrders(null, null, 5))
+                .isInstanceOf(Cafe24OAuthException.class)
+                .hasMessageContaining("BAD_DATE_RANGE");
+        assertThatThrownBy(() -> service.listOrders("2026/01/01", "x", 5))
+                .isInstanceOf(Cafe24OAuthException.class)
+                .hasMessageContaining("BAD_DATE_RANGE");
+        server.verify(); // upstream 호출 0건
+    }
+
+    @Test
     void upstream422PreservesCode() {
-        server.expect(requestTo(ORDERS + "?start_date=&end_date=&limit=5"))
+        server.expect(requestTo(ORDERS_WITH_RANGE()))
                 .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .body("{\"error\":{\"code\":422,\"message\":\"Date range required\"}}"));
-        assertThatThrownBy(() -> service.listOrders(null, null, 5))
+        assertThatThrownBy(() -> service.listOrders("2026-09-01", "2026-09-29", 10))
                 .isInstanceOf(Cafe24OAuthException.class)
                 .hasMessageContaining("UPSTREAM_422_422");
     }

@@ -48,7 +48,7 @@ class Cafe24OAuthServiceTest {
             "testmall", "cid", "csec",
             "https://app.example/oauth/cafe24/callback",
             "mall.read_product,mall.read_order", "2025-03-01",
-            "test-token-key");
+            "test-token-key", "");
 
     RestClient.Builder http = RestClient.builder();
     MockRestServiceServer server;
@@ -247,7 +247,7 @@ class Cafe24OAuthServiceTest {
     void nonHttpsRedirectUriIsRejected() {
         var insecure = new Cafe24Properties("testmall", "cid", "csec",
                 "http://app.example/cb", "mall.read_product", "2025-03-01",
-                "k");
+                "k", "");
         var svc = new Cafe24OAuthService(jdbc, insecure, http,
                 Clock.systemUTC());
         assertThatThrownBy(svc::authorizeRequest)
@@ -259,7 +259,7 @@ class Cafe24OAuthServiceTest {
     void malformedMallIdIsRejected() {
         var evil = new Cafe24Properties("a.evil.com/x", "cid", "csec",
                 "https://app.example/cb", "mall.read_product", "2025-03-01",
-                "k");
+                "k", "");
         var svc = new Cafe24OAuthService(jdbc, evil, http, Clock.systemUTC());
         assertThatThrownBy(svc::authorizeRequest)
                 .isInstanceOf(Cafe24OAuthException.class);

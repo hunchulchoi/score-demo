@@ -48,7 +48,7 @@ class Cafe24ProductServiceTest {
             "testmall", "cid", "csec",
             "https://app.example/oauth/cafe24/callback",
             "mall.read_product,mall.write_product,mall.read_order",
-            "2025-03-01", "test-token-key");
+            "2025-03-01", "test-token-key", "");
 
     static final String BASE =
             "https://testmall.cafe24api.com/api/v2/admin/products";
