@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f5f1">
+  <meta name="theme-color" content="#244238">
   <meta name="description" content="SCOREPDF 기술 검증 데모. 합성 주문으로 악보 사본과 다운로드 권한을 확인합니다.">
   <title>SCOREPDF — 악보 다운로드 데모</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -21,15 +21,29 @@
     <main>
       <section id="login-view" class="login-layout" aria-labelledby="login-title">
         <div class="login-intro">
-          <p class="eyebrow"><span class="eyebrow-line"></span> DIGITAL SCORE DELIVERY</p>
-          <h1 id="login-title">악보 한 장에도<br><em>정확한 전달 과정이</em><br>필요하니까요.</h1>
-          <p class="intro-copy">구매자별 사본 생성부터 다운로드 권한 확인까지. 합성 주문으로 실제 흐름을 살펴보세요.</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span> 악보 전달 기술 검증</p>
+          <h1 id="login-title">악보 구매 뒤에도<br><em>전달은 계속됩니다.</em></h1>
+          <p class="intro-copy">주문 확인, 구매자별 사본 생성, 다운로드 권한 판정까지. 한 건의 악보가 전달되는 과정을 직접 확인하세요.</p>
           <div class="process-strip" aria-label="데모 흐름"><span><b>01</b> 주문 확인</span><i></i><span><b>02</b> 사본 생성</span><i></i><span><b>03</b> 안전한 다운로드</span></div>
-          <div class="intro-ornament" aria-hidden="true"><span class="ornament-note">♫</span><span class="ornament-caption">A SCORE, DELIVERED RIGHT.</span></div>
+          <div class="score-stage" aria-hidden="true">
+            <div class="score-sheet">
+              <div class="sheet-header"><span>SCOREPDF · DIGITAL COPY</span><span>01 / 03</span></div>
+              <div class="sheet-title">구매자별 악보 사본</div>
+              <svg class="staff-art" viewBox="0 0 420 150" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M4 20H416M4 34H416M4 48H416M4 62H416M4 76H416M4 94H416M4 108H416M4 122H416M4 136H416M4 150H416" stroke="#D7DFD5" stroke-width="1"/>
+                <path d="M20 20V76M20 94V150M216 20V76M216 94V150M414 20V76M414 94V150" stroke="#A6B8AA" stroke-width="1.5"/>
+                <path d="M58 58V17M115 42V4M169 65V24M252 51V10M314 58V17M376 37V-4M67 122V81M123 136V95M180 108V67M260 129V88M321 115V74M380 136V95" stroke="#31594A" stroke-width="2.5" stroke-linecap="round"/>
+                <g fill="#31594A"><ellipse cx="49" cy="59" rx="10" ry="6" transform="rotate(-20 49 59)"/><ellipse cx="106" cy="43" rx="10" ry="6" transform="rotate(-20 106 43)"/><ellipse cx="160" cy="66" rx="10" ry="6" transform="rotate(-20 160 66)"/><ellipse cx="243" cy="52" rx="10" ry="6" transform="rotate(-20 243 52)"/><ellipse cx="305" cy="59" rx="10" ry="6" transform="rotate(-20 305 59)"/><ellipse cx="367" cy="38" rx="10" ry="6" transform="rotate(-20 367 38)"/><ellipse cx="58" cy="123" rx="10" ry="6" transform="rotate(-20 58 123)"/><ellipse cx="114" cy="137" rx="10" ry="6" transform="rotate(-20 114 137)"/><ellipse cx="171" cy="109" rx="10" ry="6" transform="rotate(-20 171 109)"/><ellipse cx="251" cy="130" rx="10" ry="6" transform="rotate(-20 251 130)"/><ellipse cx="312" cy="116" rx="10" ry="6" transform="rotate(-20 312 116)"/><ellipse cx="371" cy="137" rx="10" ry="6" transform="rotate(-20 371 137)"/></g>
+              </svg>
+              <div class="sheet-footer"><span>개별 사본 생성</span><span>권한 확인 후 전달</span></div>
+            </div>
+            <div class="delivery-receipt"><span class="receipt-check">✓</span><span><strong>전달 흐름 예시</strong><small>허용된 요청에만 PDF 제공</small></span></div>
+            <span class="stage-caption">합성 데이터로 재현한 검증 과정</span>
+          </div>
         </div>
         <div class="login-panel">
-          <div class="panel-top"><span class="panel-symbol" aria-hidden="true">↗</span><span>ACCESS PORTAL / 01</span></div>
-          <h2>데모 계정으로<br>시작해 보세요.</h2>
+          <div class="panel-top"><span class="panel-symbol" aria-hidden="true">01</span><span>데모 접속</span></div>
+          <h2>데모 계정으로<br>직접 확인하세요.</h2>
           <p class="panel-copy">역할에 따라 주문과 운영 이력을 확인할 수 있습니다.</p>
           <form id="login-form">
             <label for="username">계정</label><input id="username" name="username" autocomplete="username" placeholder="계정 이름" required>

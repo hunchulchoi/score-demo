@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '../src/main/resources/static');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'style.css'), 'utf8');
 
 function ui() {
   const nodes = new Map();
@@ -42,6 +43,26 @@ test('brand assets are local, reusable, and accessible', () => {
   const security = fs.readFileSync(path.join(root, '../../java/com/wishket/scoredemo/config/SecurityConfig.java'), 'utf8');
   assert.match(security, /"\/logo\.svg"/);
   assert.match(security, /"\/favicon\.svg"/);
+});
+
+test('login presentation shows the score delivery flow without decorative emoji', () => {
+  assert.match(html, /class="score-stage"[^>]*aria-hidden="true"/);
+  assert.match(html, /class="score-sheet"/);
+  assert.match(html, /class="delivery-receipt"/);
+  assert.doesNotMatch(html, /class="intro-ornament"/);
+  assert.match(html, /주문 확인/);
+  assert.match(html, /사본 생성/);
+  assert.match(html, /안전한 다운로드/);
+  assert.match(css, /\.login-intro\s*\{[^}]*background:var\(--green\)/s);
+  assert.match(css, /@media\(max-width:650px\)[\s\S]*?\.score-stage\s*\{[^}]*display:none/);
+  assert.match(css, /@media\(max-width:360px\)[\s\S]*?\.login-intro h1\s*\{[^}]*font-size:33px/);
+  assert.doesNotMatch(html, /역할을 선택해/);
+});
+
+test('order workspace keeps the same brand hierarchy and a clear selected state', () => {
+  assert.match(css, /\.workspace-heading\s*\{[^}]*background:var\(--green\)/s);
+  assert.match(css, /\.order-item\.is-selected\s*\{[^}]*border-color:var\(--green\)/s);
+  assert.match(css, /\.download-button\s*\{[^}]*background:var\(--green\)/s);
 });
 
 test('order statuses and download eligibility have useful Korean labels', () => {
