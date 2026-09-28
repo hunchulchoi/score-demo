@@ -30,6 +30,20 @@ test('the page gives login, orders, and download results clear accessible landma
   assert.match(html, /합성 데이터/);
 });
 
+test('brand assets are local, reusable, and accessible', () => {
+  assert.match(html, /<img[^>]+src="\/logo\.svg"[^>]+alt="SCOREPDF"/);
+  assert.match(html, /<link[^>]+rel="icon"[^>]+href="\/favicon\.svg"/);
+  for (const name of ['logo.svg', 'favicon.svg']) {
+    const svg = fs.readFileSync(path.join(root, name), 'utf8');
+    assert.match(svg, /<svg\b[^>]+viewBox=/);
+    assert.match(svg, /<title\b/);
+    assert.match(svg, /<path\b/);
+  }
+  const security = fs.readFileSync(path.join(root, '../../java/com/wishket/scoredemo/config/SecurityConfig.java'), 'utf8');
+  assert.match(security, /"\/logo\.svg"/);
+  assert.match(security, /"\/favicon\.svg"/);
+});
+
 test('order statuses and download eligibility have useful Korean labels', () => {
   const { context } = ui();
   assert.equal(vm.runInContext("statusLabel('paid')", context), '결제 완료');

@@ -761,6 +761,10 @@ class AuthzIntegrationTest {
                 String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(rest().getForEntity("http://localhost:" + port + "/style.css",
                 String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(rest().getForEntity("http://localhost:" + port + "/logo.svg",
+                String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(rest().getForEntity("http://localhost:" + port + "/favicon.svg",
+                String.class).getStatusCode()).isEqualTo(HttpStatus.OK);
         // 허용 목록 밖 경로는 여전히 인증이 필요하다
         assertThat(rest().getForEntity("http://localhost:" + port + "/secret.txt",
                 String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
