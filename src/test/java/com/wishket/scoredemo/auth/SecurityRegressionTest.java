@@ -291,7 +291,7 @@ class SecurityRegressionTest {
                 "encodeURIComponent(orderId)", "result.status",
                 "detailHead(order)", "order.items.map((item) => {",
                 "entitlement.maxDownloads", "badge(item.copyStatus)",
-                "entitlement ? badge(entitlement.status) : '권한 없음'",
+                "entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'",
                 "allowed ? '' : 'secondary'",
                 "allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'",
                 "allowed ? '' : '<p class=\"notice\">다운로드는 제한됩니다. 버튼을 누르면 서버의 거부 사유를 확인할 수 있습니다.</p>'",

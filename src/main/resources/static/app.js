@@ -14,10 +14,15 @@ function statusTone(value) {
   return 'neutral';
 }
 function badge(value) { return `<span class="status-badge ${statusTone(value)}">${esc(statusLabel(value))}</span>`; }
+function entitlementDisplayStatus(entitlement) {
+  if (!entitlement) return null;
+  if (entitlement.status === 'active' && entitlement.expiresAt &&
+      new Date(entitlement.expiresAt).getTime() <= Date.now()) return 'expired';
+  return entitlement.status;
+}
 function canDownload(order, entitlement) {
-  return order.status === 'paid' && entitlement?.status === 'active' &&
-    Number(entitlement.remainingDownloads) > 0 &&
-    (!entitlement.expiresAt || new Date(entitlement.expiresAt).getTime() > Date.now());
+  return order.status === 'paid' && entitlementDisplayStatus(entitlement) === 'active' &&
+    Number(entitlement.remainingDownloads) > 0;
 }
 const DECISION_LABEL = {
   ORDER_NOT_PAID: '결제가 완료되지 않았거나 주문이 취소되었습니다.', ENTITLEMENT_MISSING: '다운로드 권한이 없습니다.',
@@ -57,11 +62,11 @@ function detailHead(order, admin = false) {
     <p>${admin ? `구매자 ${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt))} · 악보 ${order.items.length}건</p></div>`;
 }
 
-// Buyer defaults are public, synthetic credentials documented in README.md.
-// Operator login always requires manual password entry.
+// Public synthetic demo credentials documented in README.md.
 const DEMO_CREDENTIALS = Object.freeze({
   'buyer-a': 'buyer-a-demo-pw',
   'buyer-b': 'buyer-b-demo-pw',
+  'operator': 'operator-demo-pw',
 });
 let loginInFlight = false;
 
@@ -98,13 +103,6 @@ async function signIn(username, password, button) {
 
 async function loginDemo(username, button) {
   if (loginInFlight) return false;
-  if (username === 'operator') {
-    $('username').value = username;
-    $('password').value = '';
-    $('login-error').textContent = '운영자 비밀번호를 입력해 주세요.';
-    $('password').focus();
-    return false;
-  }
   if (!Object.prototype.hasOwnProperty.call(DEMO_CREDENTIALS, username)) return false;
   const password = DEMO_CREDENTIALS[username];
   $('username').value = username;
@@ -168,7 +166,7 @@ async function loadBuyerOrder(orderId, feedback) {
       const allowed = canDownload(order, entitlement);
       const remaining = entitlement ? `${entitlement.remainingDownloads} / ${entitlement.maxDownloads}회` : '권한 없음';
       return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copyStatus)}</div>
-        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlement.status) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
+        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 상태</dt><dd>${esc(statusLabel(item.copyStatus))}</dd></div></dl>
         <div class="item-actions"><button type="button" class="download-button ${allowed ? '' : 'secondary'}" data-iid="${esc(item.id)}">${allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'}</button>
         <span class="dl-result" id="dl-${esc(item.id)}" role="status"></span></div>
@@ -240,7 +238,7 @@ async function loadAdminOrder(orderId) {
       const rows = attempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.attemptedAt))}</td><td>${esc(attempt.decision)}</td><td>${esc(attempt.reason || '—')}</td></tr>`).join('');
       const copyRows = copyAttempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.createdAt))}</td><td>${esc(attempt.stage)}</td><td>${esc(attempt.code)}</td><td>${attempt.retryable ? '재시도 가능' : '재시도 불가'}</td></tr>`).join('');
       return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copy?.status)}</div>
-        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlement.status) : '권한 없음'}</dd></div>
+        <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div>
         <div><dt>남은 횟수</dt><dd>${entitlement ? `${esc(entitlement.remainingDownloads)} / ${esc(entitlement.maxDownloads)}회` : '—'}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 버전</dt><dd>${item.copy ? `v${esc(item.copy.assetVersion)}` : '사본 없음'}</dd></div></dl>
         <div class="attempts-title">다운로드 시도 이력 · ${attempts.length}건</div>${rows ? `<div class="table-scroll"><table><thead><tr><th scope="col">시각</th><th scope="col">결정</th><th scope="col">사유</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="order-item-sub">아직 기록된 시도가 없습니다.</p>'}

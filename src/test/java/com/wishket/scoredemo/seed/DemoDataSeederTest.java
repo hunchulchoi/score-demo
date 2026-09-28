@@ -57,12 +57,15 @@ class DemoDataSeederTest {
                         + "WHERE o.buyer_id='buyer-a' AND o.status='refunded' "
                         + "AND e.status='revoked' AND e.revoked_at IS NOT NULL",
                 Integer.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM orders o JOIN order_item i ON i.order_id=o.id "
+        assertThat(jdbc.queryForList(
+                "SELECT i.product_id FROM orders o "
+                        + "JOIN order_item i ON i.order_id=o.id "
                         + "JOIN entitlement e ON e.order_item_id=i.id "
                         + "WHERE o.buyer_id='buyer-a' AND o.status='paid' "
-                        + "AND e.status='active' AND e.expires_at < now()",
-                Integer.class)).isEqualTo(1);
+                        + "AND e.status='active' AND e.expires_at < now() "
+                        + "ORDER BY i.product_id", String.class))
+                .containsExactly("prod-score-003", "prod-score-005",
+                        "prod-score-007");
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM orders o JOIN order_item i ON i.order_id=o.id "
                         + "JOIN entitlement e ON e.order_item_id=i.id "

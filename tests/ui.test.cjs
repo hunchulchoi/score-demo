@@ -22,6 +22,14 @@ function ui() {
   return { context, nodes };
 }
 
+test('expired demo entitlements are labeled expired in both order views', () => {
+  const { context } = ui();
+  assert.equal(vm.runInContext("entitlementDisplayStatus({ status: 'active', expiresAt: '2020-01-01T00:00:00Z' })", context), 'expired');
+  assert.equal(vm.runInContext("entitlementDisplayStatus({ status: 'active', expiresAt: '2099-01-01T00:00:00Z' })", context), 'active');
+  assert.equal(vm.runInContext("entitlementDisplayStatus({ status: 'revoked', expiresAt: '2020-01-01T00:00:00Z' })", context), 'revoked');
+  assert.equal((script.match(/badge\(entitlementDisplayStatus\(entitlement\)\)/g) || []).length, 2);
+});
+
 test('the page gives login, orders, and download results clear accessible landmarks', () => {
   assert.match(html, /<main\b/);
   assert.match(html, /<form[^>]+id="login-form"/);
@@ -101,14 +109,29 @@ test('demo account buttons provide direct login without embedding passwords in H
   assert.doesNotMatch(html, /data-demo-password|demo-pw/);
 });
 
-test('operator account button selects the ID but never sends public default credentials', async () => {
+test('operator demo button signs in directly with the synthetic account', async () => {
   assert.match(html, /data-demo-user="operator"/);
   const { context, nodes } = ui();
-  let requests = 0;
-  context.fetch = async () => { requests += 1; return { status: 200, ok: true }; };
-  assert.equal(await vm.runInContext("loginDemo('operator')", context), false);
-  assert.equal(requests, 0);
+  const requests = [];
+  context.fetch = async (url, options) => {
+    if (url === '/api/auth/login') {
+      requests.push(JSON.parse(options.body));
+      return { status: 200, ok: true };
+    }
+    return { status: 401, ok: false, json: async () => ({}) };
+  };
+  assert.equal(await vm.runInContext("loginDemo('operator')", context), true);
+  assert.deepEqual(requests, [{ username: 'operator', password: 'operator-demo-pw' }]);
   assert.equal(nodes.get('username').value, 'operator');
+  assert.match(html, /구매자와 운영자는 바로 로그인/);
+});
+
+test('operator demo button falls back to manual entry if its password was changed', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => ({ status: 401, ok: false });
+  assert.equal(await vm.runInContext("loginDemo('operator')", context), false);
+  assert.equal(nodes.get('username').value, 'operator');
+  assert.equal(nodes.get('password').value, '');
   assert.equal(nodes.get('password').focused, true);
 });
 

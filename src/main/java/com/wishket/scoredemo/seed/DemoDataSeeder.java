@@ -38,6 +38,14 @@ public class DemoDataSeeder {
                 java.sql.Timestamp.from(java.time.Instant.now()
                         .minus(java.time.Duration.ofDays(1))),
                 5, 0, "prod-score-005"); // 만료 경과 — ENTITLEMENT_EXPIRED
+        seedDeniedState("buyer-a", "paid", "active",
+                java.sql.Timestamp.from(java.time.Instant.now()
+                        .minus(java.time.Duration.ofDays(7))),
+                5, 0, "prod-score-003");
+        seedDeniedState("buyer-a", "paid", "active",
+                java.sql.Timestamp.from(java.time.Instant.now()
+                        .minus(java.time.Duration.ofDays(30))),
+                5, 0, "prod-score-007");
         seedDeniedState("buyer-a", "paid", "exhausted", null, 2, 2,
                 "prod-score-006");
     }
