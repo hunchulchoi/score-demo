@@ -1,0 +1,94 @@
+name: score-demo
+
+# devfor.link 배포용 (Portainer Git 스택) — score-demo.devfor.link
+# PostgreSQL/MinIO는 호스트의 공유 컨테이너(postgres_default / minio_default)를 쓴다.
+# 로컬 개발은 compose.yaml + compose.local.yaml을 사용.
+#
+# Portainer Environment variables (필수):
+#   DB_PASSWORD            — postgres `score-demo` 유저 비밀번호 (URL-safe 문자만)
+#   S3_ACCESS_KEY_ID       — 공유 minio의 score-demo 키
+#   S3_SECRET_ACCESS_KEY   — 공유 minio 시크릿
+# 선택 변수와 기본값은 docs/deploy-devfor.md 참조.
+
+services:
+  api:
+    build: .
+    init: true
+    # sablier가 idle stop/start를 관리 — unless-stopped 금지
+    restart: "no"
+    stop_grace_period: 30s
+    environment:
+      SERVER_PORT: "8080"
+      # HTTPS 종단이 Traefik이므로 세션 쿠키는 Secure
+      COOKIE_SECURE: "true"
+      # DATABASE_URL 비밀번호는 URL-safe 문자만 사용 (DB_USER/DB_NAME/DB_PASSWORD는
+      # dev DB 스키마·유저명과 동일하게 score-demo 기본값)
+      DATABASE_URL: postgresql://${DB_USER:-score-demo}:${DB_PASSWORD:?DB_PASSWORD required}@postgres:5432/${DB_NAME:-score-demo}
+      FLYWAY_BASELINE_ON_MIGRATE: ${FLYWAY_BASELINE_ON_MIGRATE:-false}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID required}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY required}
+      S3_BUCKET_ORIGINALS: ${S3_BUCKET_ORIGINALS:-score-demo-originals}
+      S3_BUCKET_COPIES: ${S3_BUCKET_COPIES:-score-demo-copies}
+      # AWS_* 별칭 — canonical은 S3_* 쪽, 미설정 시 거기서 파생
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID}}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY}}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-https://s3.devfor.link}
+      AWS_S3_FORCE_PATH_STYLE: ${AWS_S3_FORCE_PATH_STYLE:-true}
+      SEED_ENABLED: ${SEED_ENABLED:-true}
+      # M2-4 presigned 실험 — 공개 배포에서는 기본 비활성
+      SCORE_EXPERIMENTS_ENABLED: ${SCORE_EXPERIMENTS_ENABLED:-false}
+      # 데모 계정 비밀번호 — 공개 호스트에서는 반드시 재정의 권장
+      DEMO_BUYER_A_PASSWORD: ${DEMO_BUYER_A_PASSWORD:-buyer-a-demo-pw}
+      DEMO_BUYER_B_PASSWORD: ${DEMO_BUYER_B_PASSWORD:-buyer-b-demo-pw}
+      DEMO_OPERATOR_PASSWORD: ${DEMO_OPERATOR_PASSWORD:-operator-demo-pw}
+      # 카페24 테스트몰 OAuth — 미설정(빈 값)이면 연동 비활성
+      CAFE24_MALL_ID: ${CAFE24_MALL_ID:-}
+      CAFE24_CLIENT_ID: ${CAFE24_CLIENT_ID:-}
+      CAFE24_CLIENT_SECRET: ${CAFE24_CLIENT_SECRET:-}
+      CAFE24_REDIRECT_URI: ${CAFE24_REDIRECT_URI:-https://score-demo.devfor.link/oauth/cafe24/callback}
+      CAFE24_SCOPES: ${CAFE24_SCOPES:-mall.read_product,mall.read_order}
+      CAFE24_API_VERSION: ${CAFE24_API_VERSION:-2025-03-01}
+      CAFE24_TOKEN_KEY: ${CAFE24_TOKEN_KEY:-}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xmx512m}
+    mem_limit: 1g
+    networks:
+      - traefik
+      - postgres
+      - minio
+    labels:
+      sablier.enable: "true"
+      sablier.group: score-demo
+      traefik.enable: "true"
+      traefik.docker.allownonrunning: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik_default}
+      traefik.http.routers.score-demo.rule: Host(`score-demo.devfor.link`)
+      traefik.http.routers.score-demo.entrypoints: web,websecure
+      traefik.http.routers.score-demo.tls: "true"
+      traefik.http.routers.score-demo.tls.certresolver: ${TRAEFIK_CERT_RESOLVER:-letsencrypt}
+      traefik.http.routers.score-demo.service: score-demo
+      # 로그인·OAuth 콜백 등 공개 엔드포인트가 있어 crowdsec + ratelimit 적용
+      traefik.http.routers.score-demo.middlewares: crowdsec-bouncer@file,global-ratelimit@file,sablier-score-demo@file
+      traefik.http.services.score-demo.loadbalancer.server.port: "8080"
+    healthcheck:
+      # liveness 프로브는 DB/MinIO를 치지 않는 shallow 체크 (SecurityConfig에서 permitAll)
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health/liveness"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      # JVM 부팅 + Flyway 마이그레이션 시간을 고려해 넉넉하게
+      start_period: 90s
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik_default}
+  postgres:
+    external: true
+    name: ${POSTGRES_NETWORK:-postgres_default}
+  minio:
+    external: true
+    name: ${MINIO_NETWORK:-minio_default}
