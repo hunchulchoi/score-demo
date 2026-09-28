@@ -5,6 +5,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -62,10 +63,13 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/login", "/actuator/health",
                                 "/actuator/health/**", "/actuator/info").permitAll()
-                        // M2-5 시연 화면의 정적 셸 — 데이터는 항상 /api/** 인가로 보호
+                        // 시연 화면 정적 파일은 공개. Cafe24 데모 조회만 별도로 허용
                         .requestMatchers("/", "/index.html", "/app.js",
                                 "/style.css", "/logo.svg", "/favicon.svg",
-                                "/favicon.ico").permitAll()
+                                "/favicon.ico", "/cafe24.html",
+                                "/cafe24-demo.js").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/demo/cafe24")
+                                .permitAll()
                         // 로그아웃/me는 모든 인증 역할에 개방(OPERATOR도 로그아웃 가능)
                         // 카페24 OAuth 리다이렉트 — 인증 대신 단회용 state로 방어
                         .requestMatchers("/oauth/cafe24/callback").permitAll()

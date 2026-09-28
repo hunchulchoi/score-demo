@@ -9,6 +9,18 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'style.css'), 'utf8');
 
+test('Cafe24 demo overview is linked from home and loads public read-only data', () => {
+  const cafe24Html = fs.readFileSync(path.join(root, 'cafe24.html'), 'utf8');
+  const cafe24Script = fs.readFileSync(path.join(root, 'cafe24-demo.js'), 'utf8');
+  assert.match(html, /href="\/cafe24\.html"/);
+  assert.match(cafe24Html, /<main\b/);
+  assert.match(cafe24Html, /연결 상태/);
+  assert.match(cafe24Html, /합성 상품/);
+  assert.match(cafe24Html, /aria-live="polite"/);
+  assert.match(cafe24Script, /\/api\/demo\/cafe24/);
+  assert.doesNotMatch(cafe24Script, /\/api\/admin\/cafe24/);
+});
+
 function ui() {
   const nodes = new Map();
   const document = {

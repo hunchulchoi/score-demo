@@ -81,6 +81,11 @@ API를 호출한다. 환경변수로 비밀번호를 바꾼 경우 자동 로그
 인증에 성공하면 운영자 화면을 연다. 이 기본 계정은 공개 데모 전용이며
 실제 운영자 인증에 사용하지 않는다.
 
+Cafe24 관리자 **데모 현황**은 [`/cafe24.html`](/cafe24.html)에서 로그인 없이
+조회할 수 있다. 연결 여부와 최대 3개의 합성 상품 동기화 상태만 표시하며,
+Cafe24 연결·상품 등록/정리 기능은 기존 운영자 인증이 필요하다.
+자세한 공개 응답 필드와 제한은 `docs/cafe24-public-demo.md`를 참조한다.
+
 ## 시연 시나리오 재현
 
 ```bash
@@ -109,6 +114,7 @@ API를 호출한다. 환경변수로 비밀번호를 바꾼 경우 자동 로그
 | `POST /api/admin/events` | OPERATOR | 모의 결제 이벤트 `{eventId,type,orderId,orderItemIds?}` — type: `payment.approved`/`payment.cancelled`/`payment.partially_cancelled`, 멱등, 거부된 전이 409 |
 | `POST /api/admin/copies/{itemId}/reprocess` | OPERATOR | 사본 수동 재생성 — 실패 시 최근 오류 코드 반환 |
 | `POST /api/admin/experiments/presign` | OPERATOR | presigned URL 실험 — `SCORE_EXPERIMENTS_ENABLED=true`일 때만 활성 |
+| `GET /api/demo/cafe24` | 공개 | Cafe24 연결 여부와 합성 상품 3건 이내의 조회용 상태 |
 
 다운로드 거부 코드: `ORDER_NOT_PAID`(결제 전·환불·취소), `ENTITLEMENT_*`
 (MISSING/INACTIVE/REVOKED/EXPIRED/EXHAUSTED), `DOWNLOAD_LIMIT_EXCEEDED`,

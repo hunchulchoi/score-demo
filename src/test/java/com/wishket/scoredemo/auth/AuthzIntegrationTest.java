@@ -58,6 +58,7 @@ class AuthzIntegrationTest {
 
     @BeforeEach
     void seedDemoOrders() {
+        jdbc.update("DELETE FROM cafe24_product_map");
         jdbc.update("DELETE FROM processed_event");
         jdbc.update("DELETE FROM download_attempt");
         jdbc.update("DELETE FROM entitlement");
@@ -148,6 +149,58 @@ class AuthzIntegrationTest {
                         + "/api/admin/cafe24/products/cleanup",
                 HttpMethod.POST, new HttpEntity<>(headers), Map.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void cafe24DemoOverviewIsPublicAndOmitsAdminIdentifiers() {
+        var overview = get("/api/demo/cafe24", null);
+        assertThat(overview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(overview.getBody()).containsEntry("connected", false);
+        assertThat(overview.getBody()).doesNotContainKeys(
+                "mallId", "accessToken", "refreshToken");
+        var products = (List<Map<String, Object>>) overview.getBody().get("products");
+        assertThat(products).extracting(p -> p.get("productId"))
+                .containsExactly("prod-score-001", "prod-score-002");
+        assertThat(products).allSatisfy(p -> {
+            assertThat(p).containsKeys("name", "assetVersion", "syncStatus");
+            assertThat(p).doesNotContainKeys("externalKey", "productNo", "lastError");
+        });
+
+        assertThat(rest().getForEntity("http://localhost:" + port
+                + "/cafe24.html", String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(rest().getForEntity("http://localhost:" + port
+                + "/cafe24-demo.js", String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(get("/api/admin/cafe24/status", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void cafe24DemoOverviewExcludesOtherAssetsAndStaleMappings() {
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('aaa-live-product', 'originals/live.pdf', 1, 'sha')");
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('aab-live-product', 'originals/live-b.pdf', 1, 'sha')");
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('aac-live-product', 'originals/live-c.pdf', 1, 'sha')");
+        jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
+                + "VALUES ('prod-score-001', 'originals/a-v2.pdf', 2, 'sha2')");
+        jdbc.update("INSERT INTO cafe24_product_map(external_key, product_id, "
+                + "asset_version, product_no, status, last_error) "
+                + "VALUES ('DEMO-PROD-SCORE-001', 'prod-score-001', 1, 42, "
+                + "'registered', 'private upstream error')");
+
+        var overview = get("/api/demo/cafe24", null);
+        assertThat(overview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var products = (List<Map<String, Object>>) overview.getBody().get("products");
+        assertThat(products).extracting(p -> p.get("productId"))
+                .containsExactly("prod-score-001", "prod-score-002");
+        assertThat(products.get(0)).containsEntry("assetVersion", 2)
+                .containsEntry("syncStatus", "not_synced")
+                .doesNotContainKeys("productNo", "lastError", "externalKey");
+        assertThat(overview.getBody().toString())
+                .doesNotContain("aaa-live-product", "private upstream error", "42");
     }
 
     @Test

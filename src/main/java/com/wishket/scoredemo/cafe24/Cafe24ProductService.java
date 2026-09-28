@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -82,11 +83,20 @@ public class Cafe24ProductService {
 
     /** asset 테이블에서 상품별 최신 원본 버전을 읽어 합성 상품 피드를 만든다. */
     public List<ProductFeed> feedFromAssets(int limit) {
+        return feedFromAssets(limit, productId -> true);
+    }
+
+    /** 공개 데모처럼 허용된 상품만 보여줄 때, 제한 건수 전에 필터링한다. */
+    public List<ProductFeed> feedFromAssets(int limit,
+                                            Predicate<String> allowedProductId) {
         var rows = jdbc.queryForList(
                 "SELECT DISTINCT ON (product_id) product_id, version "
                         + "FROM asset ORDER BY product_id, version DESC");
         var feed = new ArrayList<ProductFeed>();
-        for (var r : rows.stream().limit(Math.min(limit, MAX_FEED)).toList()) {
+        for (var r : rows.stream()
+                .filter(row -> allowedProductId.test(
+                        String.valueOf(row.get("product_id"))))
+                .limit(Math.min(limit, MAX_FEED)).toList()) {
             String pid = String.valueOf(r.get("product_id"));
             int v = ((Number) r.get("version")).intValue();
             feed.add(new ProductFeed(externalKey(pid), pid, v,
