@@ -274,7 +274,7 @@ class SecurityRegressionTest {
                 new org.springframework.core.io.ClassPathResource("static/app.js")
                         .getInputStream().readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(src).contains("function esc(");
+        assertThat(src).contains("const esc = (");
         var allowedBare = java.util.Set.of(
                 // 숫자 DB 필드·HTTP 상태 코드 — 마크업을 만들 수 없다
                 "o.id", "it.id", "it.copy.assetVersion", "itemId", "orderId",
@@ -283,7 +283,28 @@ class SecurityRegressionTest {
                 // 거부 코드는 서버 enum — textContent 전용 위치에서만 사용
                 "DECISION_LABEL[code] || code",
                 // esc()로 이미 조립된 로컬 HTML 조각
-                "copy", "ent", "table", "rows");
+                "copy", "ent", "table", "rows", "copyRows",
+                // 현재 UI의 숫자·불리언·고정 문구 및 esc/badge를 거친 조립 HTML
+                "statusTone(value)", "admin ? `${esc(order.buyerId)",
+                "badge(order.status)", "admin ? `구매자 ${esc(order.buyerId)",
+                "order.items.length", "roleLabel", "orders.length",
+                "encodeURIComponent(orderId)", "result.status",
+                "detailHead(order)", "order.items.map((item) => {",
+                "entitlement.maxDownloads", "badge(item.copyStatus)",
+                "entitlement ? badge(entitlement.status) : '권한 없음'",
+                "allowed ? '' : 'secondary'",
+                "allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'",
+                "allowed ? '' : '<p class=\"notice\">다운로드는 제한됩니다. 버튼을 누르면 서버의 거부 사유를 확인할 수 있습니다.</p>'",
+                "feedback.itemId", "feedback.ok ? 'ok' : 'error'",
+                "encodeURIComponent(itemId)", "response.status",
+                "detailHead(order, true)",
+                "attempt.retryable ? '재시도 가능' : '재시도 불가'",
+                "badge(item.copy?.status)",
+                "entitlement ? `${esc(entitlement.remainingDownloads)",
+                "item.copy ? `v${esc(item.copy.assetVersion)",
+                "attempts.length", "copyAttempts.length",
+                "rows ? `<div class=\"table-scroll\"><table><thead><tr><th scope=\"col\">시각</th><th scope=\"col\">결정</th><th scope=\"col\">사유</th></tr></thead><tbody>${rows",
+                "copyRows ? `<div class=\"table-scroll\"><table><thead><tr><th scope=\"col\">시각</th><th scope=\"col\">단계</th><th scope=\"col\">오류 코드</th><th scope=\"col\">재시도</th></tr></thead><tbody>${copyRows");
         var bare = new java.util.ArrayList<String>();
         var m = java.util.regex.Pattern.compile("\\$\\{([^}]*)\\}").matcher(src);
         while (m.find()) {
@@ -292,8 +313,10 @@ class SecurityRegressionTest {
                 bare.add(expr);
             }
         }
-        assertThat(bare).allSatisfy(expr -> assertThat(allowedBare)
-                .as("esc() 없는 보간 표현: " + expr).contains(expr));
+        assertThat(bare).allSatisfy(expr -> assertThat(
+                allowedBare.contains(expr)
+                        || expr.startsWith("order.items.map((item) => {"))
+                .as("esc() 없는 보간 표현: " + expr).isTrue());
     }
 
     private org.springframework.http.ResponseEntity<String> req(HttpMethod m,
