@@ -35,11 +35,49 @@ let selectedBuyerOrder = null;
 let selectedAdminOrder = null;
 let buyerDetailRequest = 0;
 let adminDetailRequest = 0;
+let loggedIn = false;
+let sessionExpired = false;
+// 로그인/만료마다 증가하는 세대 번호. 이전 세대에서 시작된 요청의 늦은
+// 응답(401이든 200이든)은 새 세션의 화면·상태를 건드리지 못하게 한다.
+let sessionEpoch = 0;
 
-async function api(path, opts) { return fetch(path, Object.assign({ credentials: 'same-origin' }, opts)); }
+// 세션 만료 공통 처리: 로그인 상태에서 /api/**(인증 API 제외)가 401을
+// 돌리면 사용자 상태를 비우고 로그인 화면으로 되돌린다. 멱등 — 이후
+// 도착하는 401들도 같은 상태로 수렴한다.
+function expireSession() {
+  if (sessionExpired) return;
+  sessionExpired = true;
+  sessionEpoch++;
+  loggedIn = false;
+  selectedBuyerOrder = null;
+  selectedAdminOrder = null;
+  $('whoami').textContent = '';
+  $('buyer-view').hidden = true;
+  $('admin-view').hidden = true;
+  $('orders').innerHTML = '';
+  $('order-detail').innerHTML = '';
+  $('admin-orders').innerHTML = '';
+  $('admin-detail').innerHTML = '';
+  $('login-view').hidden = false;
+  $('login-error').textContent = '세션이 만료되었습니다. 다시 로그인해 주세요.';
+}
+
+async function api(path, opts) {
+  const epoch = sessionEpoch;
+  const response = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts));
+  // 이전 세대에서 나간 요청은 재로그인 뒤에 도착해도 새 세션을 만료시키면
+  // 안 되고 응답 본문도 쓰면 안 된다 — stale로 표시해 호출자가 무시하게 한다.
+  response._stale = epoch !== sessionEpoch;
+  if (response.status === 401 && !response._stale && loggedIn
+      && !path.startsWith('/api/auth/')) {
+    expireSession();
+  }
+  return response;
+}
 async function apiJson(path) {
   const response = await api(path);
-  return { status: response.status, body: await response.json().catch(() => ({})) };
+  return { status: response.status, stale: response._stale,
+    body: await response.json().catch(() => ({})) };
 }
 function errorBox(message) { return `<div class="error-state" role="alert">${esc(message)}</div>`; }
 function loading(box) { box.innerHTML = '<div class="loading-state" aria-label="불러오는 중"></div>'; }
@@ -146,6 +184,10 @@ async function boot() {
   let me;
   try { me = await apiJson('/api/me'); } catch (_) { return; }
   if (me.status !== 200) return;
+  loggedIn = true;
+  sessionExpired = false;
+  sessionEpoch++; // 새 로그인 세대 — 이전 세대 요청은 전부 stale
+  $('login-error').textContent = '';
   $('login-view').hidden = true;
   const roles = me.body.roles || [];
   const roleLabel = roles.includes('ROLE_BUYER') ? '구매자' : '운영자';
@@ -159,6 +201,7 @@ async function loadBuyerOrders() {
   const box = $('orders'); loading(box);
   try {
     const result = await apiJson('/api/orders');
+    if (result.stale || result.status === 401) return;
     if (result.status !== 200) { box.innerHTML = errorBox('주문을 불러오지 못했습니다. 페이지를 새로고침해 주세요.'); return; }
     const orders = result.body.orders || [];
     $('buyer-count').textContent = `${orders.length} ORDERS`;
@@ -176,6 +219,7 @@ async function loadBuyerOrder(orderId, feedback) {
   try {
     const result = await apiJson(`/api/orders/${encodeURIComponent(orderId)}`);
     if (request !== buyerDetailRequest) return;
+    if (result.stale || result.status === 401) return; // 만료 전환 중 재기록 금지
     if (result.status !== 200) { box.innerHTML = errorBox(`주문을 불러오지 못했습니다. (${result.status})`); return; }
     const order = result.body;
     box.innerHTML = `<div class="detail-panel">${detailHead(order)}${order.items.map((item) => {
@@ -204,6 +248,7 @@ async function download(orderId, itemId) {
   slot.textContent = 'PDF를 준비하고 있습니다.';
   try {
     const response = await api(`/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/download`);
+    if (response._stale || response.status === 401) return; // expireSession이 전환했다
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const message = DECISION_LABEL[body.code] || `다운로드가 거부되었습니다. (${response.status})`;
@@ -229,6 +274,7 @@ async function loadAdminOrders() {
   const box = $('admin-orders'); loading(box);
   try {
     const result = await apiJson('/api/admin/orders');
+    if (result.stale || result.status === 401) return;
     if (result.status !== 200) { box.innerHTML = errorBox('주문을 불러오지 못했습니다.'); return; }
     const orders = result.body.orders || [];
     $('admin-count').textContent = `${orders.length} ORDERS`;
@@ -246,6 +292,7 @@ async function loadAdminOrder(orderId) {
   try {
     const result = await apiJson(`/api/admin/orders/${encodeURIComponent(orderId)}`);
     if (request !== adminDetailRequest) return;
+    if (result.stale || result.status === 401) return;
     if (result.status !== 200) { box.innerHTML = errorBox(`주문을 불러오지 못했습니다. (${result.status})`); return; }
     const order = result.body;
     box.innerHTML = `<div class="detail-panel">${detailHead(order, true)}${order.items.map((item) => {
