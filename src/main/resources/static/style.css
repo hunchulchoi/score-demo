@@ -589,6 +589,31 @@ main {
   font-weight:700;
   white-space:nowrap
 }
+.operator-nav {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  margin:-12px 0 28px;
+  border-bottom:1px solid var(--line)
+}
+.operator-nav a {
+  display:inline-flex;
+  align-items:center;
+  min-height:44px;
+  padding:0 16px;
+  border-bottom:3px solid transparent;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:750
+}
+.operator-nav a:hover {
+  color:var(--charcoal);
+  background:var(--soft)
+}
+.operator-nav a[aria-current="page"] {
+  color:var(--charcoal);
+  border-color:var(--amber)
+}
 .workspace-grid {
   display:grid;
   grid-template-columns:minmax(280px,.75fr) minmax(0,1.25fr);

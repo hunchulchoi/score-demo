@@ -3,6 +3,8 @@
 ## 변경 사항
 
 - `/cafe24.html`을 공개 정적 페이지로 추가하고 홈 로그인 영역에서 연결했다.
+- 운영자 로그인 후 `주문 운영` 화면의 `운영자 메뉴`에도
+  `Cafe24 연동 현황` 링크를 추가했다. 메뉴는 운영자 화면이 열릴 때 표시된다.
 - `GET /api/demo/cafe24`를 비로그인 조회로 허용했다. 캐시는 `no-store`다.
 - 화면은 연결 상태와 합성 악보 상품 최대 3개의 동기화 상태를 표시한다.
 - 기존 `/api/admin/cafe24/**` 연결·상품 등록·정리 API는 OPERATOR 인증을 유지한다.
@@ -42,4 +44,4 @@
 - `AuthzIntegrationTest.cafe24DemoOverviewExcludesOtherAssetsAndStaleMappings`:
   일반 상품 혼입과 기존 버전 매핑을 공개 목록/상태에서 제외.
 - `tests/ui.test.cjs`: 홈 링크, 페이지 랜드마크와 라이브 영역,
-  공개 API만 호출하는 클라이언트 스크립트.
+  공개 API만 호출하는 클라이언트 스크립트, 운영자 메뉴 연결.

@@ -21,6 +21,13 @@ test('Cafe24 demo overview is linked from home and loads public read-only data',
   assert.doesNotMatch(cafe24Script, /\/api\/admin\/cafe24/);
 });
 
+test('operator workspace offers Cafe24 overview in its navigation', () => {
+  const workspace = html.match(/<section id="admin-view"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(workspace);
+  assert.match(workspace, /<nav[^>]*aria-label="운영자 메뉴"/);
+  assert.match(workspace, /href="\/cafe24\.html"[^>]*>[^<]*Cafe24 연동 현황/);
+});
+
 function ui() {
   const nodes = new Map();
   const document = {
