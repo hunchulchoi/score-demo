@@ -50,16 +50,33 @@ function markSelected(containerId, orderId) {
     button.setAttribute('aria-pressed', String(selected));
   });
 }
+const SCORE_NAMES = Object.freeze({
+  'prod-score-001': '에튀드 연습곡',
+  'prod-score-002': '소나타 데모',
+  'prod-score-003': '행진곡 데모',
+  'prod-score-004': '왈츠 데모',
+  'prod-score-005': '표지 악보 데모',
+  'prod-score-006': '레터 악보 데모',
+  'prod-score-007': '혼합 크기 악보',
+});
+function scoreName(productId) {
+  return Object.prototype.hasOwnProperty.call(SCORE_NAMES, productId)
+    ? SCORE_NAMES[productId] : (productId || '악보');
+}
+function orderTitle(productIds) {
+  if (!productIds?.length) return '악보 주문';
+  return scoreName(productIds[0]) + (productIds.length > 1 ? ` 외 ${productIds.length - 1}곡` : '');
+}
 function orderButton(order, admin = false) {
   return `<button class="order-item" type="button" data-oid="${esc(order.id)}" aria-pressed="false">
-    <span class="order-item-main"><span class="order-item-name">주문 #${esc(order.id)}</span>
-    <span class="order-item-sub">${admin ? `${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt || order.created_at))}</span></span>
+    <span class="order-item-main"><span class="order-item-name">${esc(orderTitle(order.productIds))}</span>
+    <span class="order-item-sub">주문 #${esc(order.id)} · ${admin ? `${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt || order.created_at))}</span></span>
     <span class="order-item-end">${badge(order.status)}<span class="order-arrow" aria-hidden="true">↗</span></span></button>`;
 }
 function detailHead(order, admin = false) {
   return `<div class="detail-head"><p class="detail-kicker">ORDER / ${esc(order.id)}</p>
-    <h3>주문 #${esc(order.id)} ${badge(order.status)}</h3>
-    <p>${admin ? `구매자 ${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt))} · 악보 ${order.items.length}건</p></div>`;
+    <h3>${esc(orderTitle(order.items.map((item) => item.productId)))} ${badge(order.status)}</h3>
+    <p>주문 #${esc(order.id)} · ${admin ? `구매자 ${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt))} · 악보 ${order.items.length}건</p></div>`;
 }
 
 // Public synthetic demo credentials documented in README.md.
@@ -165,7 +182,7 @@ async function loadBuyerOrder(orderId, feedback) {
       const entitlement = item.entitlement;
       const allowed = canDownload(order, entitlement);
       const remaining = entitlement ? `${entitlement.remainingDownloads} / ${entitlement.maxDownloads}회` : '권한 없음';
-      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copyStatus)}</div>
+      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)} · ${esc(item.productId)}</p><h4>${esc(scoreName(item.productId))}</h4></div>${badge(item.copyStatus)}</div>
         <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 상태</dt><dd>${esc(statusLabel(item.copyStatus))}</dd></div></dl>
         <div class="item-actions"><button type="button" class="download-button ${allowed ? '' : 'secondary'}" data-iid="${esc(item.id)}">${allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'}</button>
@@ -237,7 +254,7 @@ async function loadAdminOrder(orderId) {
       const copyAttempts = item.copyAttempts || [];
       const rows = attempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.attemptedAt))}</td><td>${esc(attempt.decision)}</td><td>${esc(attempt.reason || '—')}</td></tr>`).join('');
       const copyRows = copyAttempts.map((attempt) => `<tr><td>${esc(dateTimeLabel(attempt.createdAt))}</td><td>${esc(attempt.stage)}</td><td>${esc(attempt.code)}</td><td>${attempt.retryable ? '재시도 가능' : '재시도 불가'}</td></tr>`).join('');
-      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)}</p><h4>${esc(item.productId)}</h4></div>${badge(item.copy?.status)}</div>
+      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)} · ${esc(item.productId)}</p><h4>${esc(scoreName(item.productId))}</h4></div>${badge(item.copy?.status)}</div>
         <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div>
         <div><dt>남은 횟수</dt><dd>${entitlement ? `${esc(entitlement.remainingDownloads)} / ${esc(entitlement.maxDownloads)}회` : '—'}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 버전</dt><dd>${item.copy ? `v${esc(item.copy.assetVersion)}` : '사본 없음'}</dd></div></dl>

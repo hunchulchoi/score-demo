@@ -1,5 +1,7 @@
 package com.wishket.scoredemo.orders;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +32,15 @@ public class OrdersController {
         List<Map<String, Object>> orders = jdbc.queryForList(
                 "SELECT id, status, created_at FROM orders WHERE buyer_id = ? "
                         + "ORDER BY id", user.getUsername());
+        Map<Long, List<String>> products = new HashMap<>();
+        jdbc.queryForList("SELECT i.order_id, i.product_id FROM order_item i "
+                        + "JOIN orders o ON o.id = i.order_id "
+                        + "WHERE o.buyer_id = ? ORDER BY i.order_id, i.id",
+                user.getUsername()).forEach(row -> products.computeIfAbsent(
+                ((Number) row.get("order_id")).longValue(), id -> new ArrayList<>())
+                .add((String) row.get("product_id")));
+        orders.forEach(order -> order.put("productIds", products.getOrDefault(
+                ((Number) order.get("id")).longValue(), List.of())));
         return Map.of("orders", orders);
     }
 
@@ -51,7 +62,8 @@ public class OrdersController {
                         + "LEFT JOIN LATERAL (SELECT status FROM watermarked_copy w "
                         + "  WHERE w.order_item_id = oi.id "
                         + "  ORDER BY w.asset_version DESC LIMIT 1) w ON true "
-                        + "WHERE o.id = ? AND o.buyer_id = ?",
+                        + "WHERE o.id = ? AND o.buyer_id = ? "
+                        + "ORDER BY oi.id",
                 id, user.getUsername());
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);

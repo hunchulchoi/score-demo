@@ -203,6 +203,8 @@ class AuthzIntegrationTest {
 
     @Test
     void buyerSeesOnlyOwnOrders() {
+        jdbc.update("INSERT INTO order_item(order_id, product_id) "
+                + "VALUES (?, 'prod-score-002')", buyerAOrder);
         String cookie = login("buyer-a", "buyer-a-demo-pw");
 
         var me = get("/api/me", cookie);
@@ -218,6 +220,12 @@ class AuthzIntegrationTest {
         assertThat(body).hasSize(1);
         assertThat(((Map<?, ?>) body.get(0)).get("id").toString())
                 .isEqualTo(String.valueOf(buyerAOrder));
+        assertThat((List<String>) ((Map<?, ?>) body.get(0)).get("productIds"))
+                .containsExactly("prod-score-001", "prod-score-002");
+        var detail = get("/api/orders/" + buyerAOrder, cookie);
+        assertThat(((List<Map<String, Object>>) detail.getBody().get("items"))
+                .stream().map(item -> item.get("productId")).toList())
+                .containsExactly("prod-score-001", "prod-score-002");
     }
 
     @Test
@@ -247,6 +255,8 @@ class AuthzIntegrationTest {
 
     @Test
     void operatorCanAccessOperatorApiButNotBuyerOrders() {
+        jdbc.update("INSERT INTO order_item(order_id, product_id) "
+                + "VALUES (?, 'prod-score-002')", buyerAOrder);
         String cookie = login("operator", "operator-demo-pw");
 
         var admin = get("/api/admin/orders", cookie);
@@ -255,6 +265,11 @@ class AuthzIntegrationTest {
         var buyerIds = orders.stream()
                 .map(o -> ((Map<?, ?>) o).get("buyerId").toString()).toList();
         assertThat(buyerIds).containsExactlyInAnyOrder("buyer-a", "buyer-b");
+        var buyerA = orders.stream().map(o -> (Map<?, ?>) o)
+                .filter(o -> buyerAOrder == ((Number) o.get("id")).longValue())
+                .findFirst().orElseThrow();
+        assertThat((List<String>) buyerA.get("productIds"))
+                .containsExactly("prod-score-001", "prod-score-002");
 
         // 운영자는 buyer 전용 경로에 접근 못함(역할 분리)
         assertThat(get("/api/orders", cookie).getStatusCode())
@@ -642,7 +657,9 @@ class AuthzIntegrationTest {
         org.mockito.Mockito.when(copies.regenerate(itemA)).thenAnswer(inv -> {
             // 실제 서비스가 하듯 이번 호출 안에서 copy_attempt를 남기고 실패
             jdbc.update("INSERT INTO copy_attempt(order_item_id, stage, code, "
-                    + "retryable) VALUES (?, 'upload', 'S3_ERROR', true)", itemA);
+                    + "retryable, created_at) VALUES (?, 'upload', 'S3_ERROR', "
+                    + "true, ?)", itemA, java.sql.Timestamp.from(
+                    java.time.Instant.now().plusSeconds(1)));
             throw new IllegalStateException("사본 생성 대기 시간 초과");
         });
         var failed = rest().exchange("http://localhost:" + port

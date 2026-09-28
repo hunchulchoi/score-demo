@@ -103,9 +103,9 @@ API를 호출한다. 환경변수로 비밀번호를 바꾼 경우 자동 로그
 | 엔드포인트 | 역할 | 설명 |
 |---|---|---|
 | `POST /api/auth/login` · `logout` · `GET /api/me` | 공개/인증 | 세션 로그인·로그아웃·본인 확인 |
-| `GET /api/orders` · `/api/orders/{id}` | BUYER | 본인 주문 목록/상세(entitlement·copyStatus 포함, 키 미포함) |
+| `GET /api/orders` · `/api/orders/{id}` | BUYER | 본인 주문 목록(`productIds` 포함)/상세(entitlement·copyStatus 포함, 키 미포함) |
 | `GET /api/orders/{o}/items/{i}/download` | BUYER | private 사본 스트리밍. 직접 URL 없음. 성공 시 카운트 차감 |
-| `GET /api/admin/orders` · `/{id}` | OPERATOR | 주문 + entitlement·사본·시도 이력(키 미포함) |
+| `GET /api/admin/orders` · `/{id}` | OPERATOR | 주문 목록(`productIds` 포함) + entitlement·사본·시도 이력(키 미포함) |
 | `POST /api/admin/events` | OPERATOR | 모의 결제 이벤트 `{eventId,type,orderId,orderItemIds?}` — type: `payment.approved`/`payment.cancelled`/`payment.partially_cancelled`, 멱등, 거부된 전이 409 |
 | `POST /api/admin/copies/{itemId}/reprocess` | OPERATOR | 사본 수동 재생성 — 실패 시 최근 오류 코드 반환 |
 | `POST /api/admin/experiments/presign` | OPERATOR | presigned URL 실험 — `SCORE_EXPERIMENTS_ENABLED=true`일 때만 활성 |

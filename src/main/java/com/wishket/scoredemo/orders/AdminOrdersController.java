@@ -1,5 +1,7 @@
 package com.wishket.scoredemo.orders;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +24,11 @@ public class AdminOrdersController {
 
     @GetMapping("/api/admin/orders")
     public Map<String, Object> allOrders() {
+        Map<Long, List<String>> products = new HashMap<>();
+        jdbc.queryForList("SELECT order_id, product_id FROM order_item "
+                + "ORDER BY order_id, id").forEach(row -> products.computeIfAbsent(
+                ((Number) row.get("order_id")).longValue(), id -> new ArrayList<>())
+                .add((String) row.get("product_id")));
         List<Map<String, Object>> orders = jdbc.queryForList(
                 "SELECT id, buyer_id, status, created_at FROM orders ORDER BY id")
                 .stream().map(o -> {
@@ -30,6 +37,8 @@ public class AdminOrdersController {
                     v.put("buyerId", o.get("buyer_id"));
                     v.put("status", o.get("status"));
                     v.put("createdAt", OrdersController.iso(o.get("created_at")));
+                    v.put("productIds", products.getOrDefault(
+                            ((Number) o.get("id")).longValue(), List.of()));
                     return (Map<String, Object>) v;
                 }).toList();
         return Map.of("orders", orders);

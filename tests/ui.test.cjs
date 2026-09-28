@@ -30,6 +30,30 @@ test('expired demo entitlements are labeled expired in both order views', () => 
   assert.equal((script.match(/badge\(entitlementDisplayStatus\(entitlement\)\)/g) || []).length, 2);
 });
 
+test('order list and detail describe the scores instead of leading with an order number', () => {
+  const { context } = ui();
+  const order = { id: 1, status: 'paid', createdAt: '2026-09-28T00:00:00Z',
+    productIds: ['prod-score-001', 'prod-score-002'],
+    items: [{ productId: 'prod-score-001' }, { productId: 'prod-score-002' }] };
+  context.orderForTest = order;
+  const row = vm.runInContext('orderButton(orderForTest)', context);
+  const detail = vm.runInContext('detailHead(orderForTest)', context);
+  assert.match(row, /에튀드 연습곡 외 1곡/);
+  assert.match(detail, /에튀드 연습곡 외 1곡/);
+  assert.match(row, /주문 #1/);
+  assert.doesNotMatch(row, /order-item-name">주문 #1/);
+});
+
+test('unknown score identifiers stay escaped and are not treated as catalog keys', () => {
+  const { context } = ui();
+  context.orderForTest = { id: 2, status: 'paid', productIds: ['toString'], createdAt: '2026-09-28T00:00:00Z' };
+  assert.match(vm.runInContext('orderButton(orderForTest)', context), /order-item-name">toString/);
+  context.orderForTest.productIds = ['<script>alert(1)</script>'];
+  const row = vm.runInContext('orderButton(orderForTest)', context);
+  assert.match(row, /&lt;script&gt;/);
+  assert.doesNotMatch(row, /<script>/);
+});
+
 test('the page gives login, orders, and download results clear accessible landmarks', () => {
   assert.match(html, /<main\b/);
   assert.match(html, /<form[^>]+id="login-form"/);

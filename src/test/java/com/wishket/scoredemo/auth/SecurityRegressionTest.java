@@ -287,7 +287,7 @@ class SecurityRegressionTest {
                 // 현재 UI의 숫자·불리언·고정 문구 및 esc/badge를 거친 조립 HTML
                 "statusTone(value)", "admin ? `${esc(order.buyerId)",
                 "badge(order.status)", "admin ? `구매자 ${esc(order.buyerId)",
-                "order.items.length", "roleLabel", "orders.length",
+                "order.items.length", "productIds.length - 1", "roleLabel", "orders.length",
                 "encodeURIComponent(orderId)", "result.status",
                 "detailHead(order)", "order.items.map((item) => {",
                 "entitlement.maxDownloads", "badge(item.copyStatus)",
