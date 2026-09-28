@@ -75,6 +75,12 @@ SameSite=Strict 세션 쿠키. 로그인 시 세션 ID 회전, 로그아웃 시 
 비밀번호는 `DEMO_BUYER_A_PASSWORD`/`DEMO_BUYER_B_PASSWORD`/`DEMO_OPERATOR_PASSWORD`
 env로 재정의. 시연 UI는 `/`에서 제공.
 
+시연 UI의 구매자 A·B 버튼은 공개된 합성 계정 기본 비밀번호로 기존 로그인
+API를 호출한다. 환경변수로 구매자 비밀번호를 바꾼 경우 자동 로그인이 실패하며,
+계정명이 채워진 입력란에서 변경된 비밀번호를 직접 입력한다. 운영자 버튼은
+계정명만 채우며, 운영자 비밀번호는 항상 직접 입력해야 한다. 외부 공개 환경에서는
+`DEMO_OPERATOR_PASSWORD`를 기본값과 다르게 설정해야 한다.
+
 ## 시연 시나리오 재현
 
 ```bash

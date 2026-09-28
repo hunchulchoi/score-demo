@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#244238">
+  <meta name="theme-color" content="#2b2b2e">
   <meta name="description" content="SCOREPDF 기술 검증 데모. 합성 주문으로 악보 사본과 다운로드 권한을 확인합니다.">
   <title>SCOREPDF — 악보 다운로드 데모</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -30,10 +30,10 @@
               <div class="sheet-header"><span>SCOREPDF · DIGITAL COPY</span><span>01 / 03</span></div>
               <div class="sheet-title">구매자별 악보 사본</div>
               <svg class="staff-art" viewBox="0 0 420 150" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M4 20H416M4 34H416M4 48H416M4 62H416M4 76H416M4 94H416M4 108H416M4 122H416M4 136H416M4 150H416" stroke="#D7DFD5" stroke-width="1"/>
-                <path d="M20 20V76M20 94V150M216 20V76M216 94V150M414 20V76M414 94V150" stroke="#A6B8AA" stroke-width="1.5"/>
-                <path d="M58 58V17M115 42V4M169 65V24M252 51V10M314 58V17M376 37V-4M67 122V81M123 136V95M180 108V67M260 129V88M321 115V74M380 136V95" stroke="#31594A" stroke-width="2.5" stroke-linecap="round"/>
-                <g fill="#31594A"><ellipse cx="49" cy="59" rx="10" ry="6" transform="rotate(-20 49 59)"/><ellipse cx="106" cy="43" rx="10" ry="6" transform="rotate(-20 106 43)"/><ellipse cx="160" cy="66" rx="10" ry="6" transform="rotate(-20 160 66)"/><ellipse cx="243" cy="52" rx="10" ry="6" transform="rotate(-20 243 52)"/><ellipse cx="305" cy="59" rx="10" ry="6" transform="rotate(-20 305 59)"/><ellipse cx="367" cy="38" rx="10" ry="6" transform="rotate(-20 367 38)"/><ellipse cx="58" cy="123" rx="10" ry="6" transform="rotate(-20 58 123)"/><ellipse cx="114" cy="137" rx="10" ry="6" transform="rotate(-20 114 137)"/><ellipse cx="171" cy="109" rx="10" ry="6" transform="rotate(-20 171 109)"/><ellipse cx="251" cy="130" rx="10" ry="6" transform="rotate(-20 251 130)"/><ellipse cx="312" cy="116" rx="10" ry="6" transform="rotate(-20 312 116)"/><ellipse cx="371" cy="137" rx="10" ry="6" transform="rotate(-20 371 137)"/></g>
+                <path d="M4 20H416M4 34H416M4 48H416M4 62H416M4 76H416M4 94H416M4 108H416M4 122H416M4 136H416M4 150H416" stroke="#E7E3D9" stroke-width="1"/>
+                <path d="M20 20V76M20 94V150M216 20V76M216 94V150M414 20V76M414 94V150" stroke="#C4BBA9" stroke-width="1.5"/>
+                <path d="M58 58V17M115 42V4M169 65V24M252 51V10M314 58V17M376 37V-4M67 122V81M123 136V95M180 108V67M260 129V88M321 115V74M380 136V95" stroke="#4A4337" stroke-width="2.5" stroke-linecap="round"/>
+                <g fill="#4A4337"><ellipse cx="49" cy="59" rx="10" ry="6" transform="rotate(-20 49 59)"/><ellipse cx="106" cy="43" rx="10" ry="6" transform="rotate(-20 106 43)"/><ellipse cx="160" cy="66" rx="10" ry="6" transform="rotate(-20 160 66)"/><ellipse cx="243" cy="52" rx="10" ry="6" transform="rotate(-20 243 52)"/><ellipse cx="305" cy="59" rx="10" ry="6" transform="rotate(-20 305 59)"/><ellipse cx="367" cy="38" rx="10" ry="6" transform="rotate(-20 367 38)"/><ellipse cx="58" cy="123" rx="10" ry="6" transform="rotate(-20 58 123)"/><ellipse cx="114" cy="137" rx="10" ry="6" transform="rotate(-20 114 137)"/><ellipse cx="171" cy="109" rx="10" ry="6" transform="rotate(-20 171 109)"/><ellipse cx="251" cy="130" rx="10" ry="6" transform="rotate(-20 251 130)"/><ellipse cx="312" cy="116" rx="10" ry="6" transform="rotate(-20 312 116)"/><ellipse cx="371" cy="137" rx="10" ry="6" transform="rotate(-20 371 137)"/></g>
               </svg>
               <div class="sheet-footer"><span>개별 사본 생성</span><span>권한 확인 후 전달</span></div>
             </div>
@@ -51,7 +51,15 @@
             <button class="primary-button" type="submit">로그인 <span aria-hidden="true">↗</span></button>
           </form>
           <p id="login-error" class="form-error" role="alert"></p>
-          <div class="demo-accounts"><span>사용 가능한 데모 계정</span><p><code>buyer-a</code> · <code>buyer-b</code> 구매자<br><code>operator</code> 운영자</p><small>비밀번호는 데모 환경 설정값을 사용합니다.</small></div>
+          <div class="demo-accounts">
+            <span>데모 계정 선택</span>
+            <div id="demo-login-actions" class="demo-login-actions" aria-label="데모 계정 선택">
+              <button type="button" data-demo-user="buyer-a"><strong>구매자 A</strong><small>buyer-a</small></button>
+              <button type="button" data-demo-user="buyer-b"><strong>구매자 B</strong><small>buyer-b</small></button>
+              <button type="button" data-demo-user="operator"><strong>운영자</strong><small>operator</small></button>
+            </div>
+            <small>구매자는 바로 로그인 · 운영자는 비밀번호를 입력하세요.</small>
+          </div>
         </div>
       </section>
 

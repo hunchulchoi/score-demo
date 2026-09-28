@@ -13,7 +13,7 @@ function ui() {
   const nodes = new Map();
   const document = {
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, { hidden: false, textContent: '', innerHTML: '', value: '', addEventListener() {}, querySelectorAll() { return []; } });
+      if (!nodes.has(id)) nodes.set(id, { hidden: false, textContent: '', innerHTML: '', value: '', addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, focus() { this.focused = true; } });
       return nodes.get(id);
     },
   };
@@ -53,16 +53,104 @@ test('login presentation shows the score delivery flow without decorative emoji'
   assert.match(html, /주문 확인/);
   assert.match(html, /사본 생성/);
   assert.match(html, /안전한 다운로드/);
-  assert.match(css, /\.login-intro\s*\{[^}]*background:var\(--green\)/s);
+  assert.match(css, /\.login-intro\s*\{[^}]*background:var\(--charcoal\)/s);
   assert.match(css, /@media\(max-width:650px\)[\s\S]*?\.score-stage\s*\{[^}]*display:none/);
   assert.match(css, /@media\(max-width:360px\)[\s\S]*?\.login-intro h1\s*\{[^}]*font-size:33px/);
   assert.doesNotMatch(html, /역할을 선택해/);
 });
 
 test('order workspace keeps the same brand hierarchy and a clear selected state', () => {
-  assert.match(css, /\.workspace-heading\s*\{[^}]*background:var\(--green\)/s);
-  assert.match(css, /\.order-item\.is-selected\s*\{[^}]*border-color:var\(--green\)/s);
-  assert.match(css, /\.download-button\s*\{[^}]*background:var\(--green\)/s);
+  assert.match(css, /\.workspace-heading\s*\{[^}]*background:var\(--charcoal\)/s);
+  assert.match(css, /\.order-item\.is-selected\s*\{[^}]*border-color:var\(--charcoal\)/s);
+  assert.match(css, /\.download-button\s*\{[^}]*background:var\(--charcoal\)/s);
+});
+
+test('the interface and brand assets use the requested charcoal and amber palette', () => {
+  assert.match(css, /--paper:#fafaf7/);
+  assert.match(css, /--charcoal:#2b2b2e/);
+  assert.match(css, /--amber:#f5a524/);
+  assert.match(css, /\.primary-button\s*\{[^}]*background:var\(--amber\)/s);
+  assert.doesNotMatch(css, /--green|--mint|--navy|--coral|#244238|#2a493d/i);
+  assert.match(html, /name="theme-color" content="#2b2b2e"/);
+  for (const name of ['logo.svg', 'favicon.svg']) {
+    const svg = fs.readFileSync(path.join(root, name), 'utf8');
+    assert.match(svg, /#2b2b2e/i);
+    assert.match(svg, /#f5a524/i);
+    assert.doesNotMatch(svg, /#2a493d/i);
+  }
+});
+
+test('demo account buttons provide direct login without embedding passwords in HTML', async () => {
+  for (const username of ['buyer-a', 'buyer-b']) {
+    assert.match(html, new RegExp(`data-demo-user="${username}"`));
+    const { context, nodes } = ui();
+    const requests = [];
+    context.fetch = async (url, options) => {
+      if (url === '/api/auth/login') {
+        requests.push(JSON.parse(options.body));
+        return { status: 200, ok: true };
+      }
+      return { status: 401, ok: false, json: async () => ({}) };
+    };
+    await vm.runInContext(`loginDemo('${username}')`, context);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].username, username);
+    assert.equal(requests[0].password, `${username}-demo-pw`);
+    assert.equal(nodes.get('username').value, username);
+  }
+  assert.doesNotMatch(html, /data-demo-password|demo-pw/);
+});
+
+test('operator account button selects the ID but never sends public default credentials', async () => {
+  assert.match(html, /data-demo-user="operator"/);
+  const { context, nodes } = ui();
+  let requests = 0;
+  context.fetch = async () => { requests += 1; return { status: 200, ok: true }; };
+  assert.equal(await vm.runInContext("loginDemo('operator')", context), false);
+  assert.equal(requests, 0);
+  assert.equal(nodes.get('username').value, 'operator');
+  assert.equal(nodes.get('password').focused, true);
+});
+
+test('demo login falls back to manual password when configured credentials differ', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => ({ status: 401, ok: false });
+  await vm.runInContext("loginDemo('buyer-a')", context);
+  assert.equal(nodes.get('username').value, 'buyer-a');
+  assert.equal(nodes.get('password').value, '');
+  assert.equal(nodes.get('password').focused, true);
+  assert.match(nodes.get('login-error').textContent, /비밀번호/);
+});
+
+test('demo login keeps connection errors distinct from changed passwords', async () => {
+  const { context, nodes } = ui();
+  context.fetch = async () => { throw new Error('network offline'); };
+  await vm.runInContext("loginDemo('buyer-a')", context);
+  assert.match(nodes.get('login-error').textContent, /연결에 실패/);
+  assert.doesNotMatch(nodes.get('login-error').textContent, /비밀번호가 변경/);
+});
+
+test('demo login ignores usernames outside the three public accounts', async () => {
+  const { context } = ui();
+  let requests = 0;
+  context.fetch = async () => { requests += 1; return { status: 401, ok: false }; };
+  assert.equal(await vm.runInContext("loginDemo('toString')", context), false);
+  assert.equal(requests, 0);
+});
+
+test('demo login does not start overlapping requests when buttons are clicked twice', async () => {
+  const { context } = ui();
+  const releases = [];
+  let requests = 0;
+  context.fetch = async () => {
+    requests += 1;
+    return new Promise((resolve) => releases.push(() => resolve({ status: 401, ok: false })));
+  };
+  const first = vm.runInContext("loginDemo('buyer-a')", context);
+  const second = vm.runInContext("loginDemo('buyer-b')", context);
+  assert.equal(requests, 1);
+  releases.forEach((release) => release());
+  await Promise.all([first, second]);
 });
 
 test('order statuses and download eligibility have useful Korean labels', () => {

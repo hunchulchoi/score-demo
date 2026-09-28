@@ -57,19 +57,74 @@ function detailHead(order, admin = false) {
     <p>${admin ? `구매자 ${esc(order.buyerId)} · ` : ''}${esc(dateLabel(order.createdAt))} · 악보 ${order.items.length}건</p></div>`;
 }
 
+// Buyer defaults are public, synthetic credentials documented in README.md.
+// Operator login always requires manual password entry.
+const DEMO_CREDENTIALS = Object.freeze({
+  'buyer-a': 'buyer-a-demo-pw',
+  'buyer-b': 'buyer-b-demo-pw',
+});
+let loginInFlight = false;
+
+async function signIn(username, password, button) {
+  if (loginInFlight) return { ok: false, reason: 'busy' };
+  loginInFlight = true;
+  $('login-error').textContent = '';
+  const demoButtons = $('demo-login-actions').querySelectorAll('[data-demo-user]');
+  const manualButton = $('login-form').querySelector('button[type="submit"]');
+  const original = button?.innerHTML;
+  demoButtons.forEach((item) => { item.disabled = true; });
+  if (manualButton) manualButton.disabled = true;
+  if (button) { button.disabled = true; button.textContent = '로그인 중…'; }
+  try {
+    const response = await api('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }) });
+    if (!response.ok) {
+      const reason = response.status === 401 || response.status === 403 ? 'credentials' : 'server';
+      $('login-error').textContent = reason === 'credentials'
+        ? '로그인할 수 없습니다. 계정과 비밀번호를 확인해 주세요.'
+        : '로그인 서버가 응답하지 않았습니다. 잠시 후 다시 시도해 주세요.';
+      return { ok: false, reason };
+    }
+    await boot();
+    return { ok: true };
+  } catch (_) { $('login-error').textContent = '연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'; return { ok: false, reason: 'network' }; }
+  finally {
+    loginInFlight = false;
+    demoButtons.forEach((item) => { item.disabled = false; });
+    if (manualButton) manualButton.disabled = false;
+    if (button) { button.disabled = false; button.innerHTML = original; }
+  }
+}
+
+async function loginDemo(username, button) {
+  if (loginInFlight) return false;
+  if (username === 'operator') {
+    $('username').value = username;
+    $('password').value = '';
+    $('login-error').textContent = '운영자 비밀번호를 입력해 주세요.';
+    $('password').focus();
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(DEMO_CREDENTIALS, username)) return false;
+  const password = DEMO_CREDENTIALS[username];
+  $('username').value = username;
+  const result = await signIn(username, password, button);
+  if (!result.ok && result.reason === 'credentials') {
+    $('password').value = '';
+    $('password').focus();
+    $('login-error').textContent = '자동 로그인에 실패했습니다. 데모 비밀번호가 변경됐다면 직접 입력해 주세요.';
+  }
+  return result.ok;
+}
+
+$('demo-login-actions').querySelectorAll('[data-demo-user]').forEach((button) => {
+  button.addEventListener('click', () => loginDemo(button.dataset.demoUser, button));
+});
+
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = $('login-form').querySelector('button[type="submit"]');
-  $('login-error').textContent = '';
-  button.disabled = true;
-  button.textContent = '로그인 중…';
-  try {
-    const response = await api('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) });
-    if (!response.ok) { $('login-error').textContent = '로그인할 수 없습니다. 계정과 비밀번호를 확인해 주세요.'; return; }
-    await boot();
-  } catch (_) { $('login-error').textContent = '연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'; }
-  finally { button.disabled = false; button.innerHTML = '로그인 <span aria-hidden="true">↗</span>'; }
+  await signIn($('username').value.trim(), $('password').value, button);
 });
 
 async function boot() {
