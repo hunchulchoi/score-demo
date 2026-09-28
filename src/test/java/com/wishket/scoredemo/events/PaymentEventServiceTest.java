@@ -3,6 +3,7 @@ package com.wishket.scoredemo.events;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +26,20 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  */
 @Testcontainers(disabledWithoutDocker = true)
 class PaymentEventServiceTest {
+
+    @Test
+    void demoDownloadWindowEndsAfterOctoberThirtyFirstInKorea() {
+        assertThat(PaymentEventService.entitlementExpiry(
+                Instant.parse("2026-09-23T12:00:00Z")))
+                .isEqualTo(Instant.parse("2026-10-31T15:00:00Z"));
+        // 10월 중 승인된 주문의 기존 30일 권한은 줄이지 않는다.
+        assertThat(PaymentEventService.entitlementExpiry(
+                Instant.parse("2026-10-10T00:00:00Z")))
+                .isEqualTo(Instant.parse("2026-11-09T00:00:00Z"));
+        assertThat(PaymentEventService.entitlementExpiry(
+                Instant.parse("2026-10-31T15:00:00Z")))
+                .isEqualTo(Instant.parse("2026-11-30T15:00:00Z"));
+    }
 
     @Container
     static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:17-alpine");

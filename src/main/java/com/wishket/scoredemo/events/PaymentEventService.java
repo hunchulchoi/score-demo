@@ -28,9 +28,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class PaymentEventService {
 
-    /** 데모 기본값 — 다운로드 5회, 30일 만료 */
+    /** 데모 기본값 — 다운로드 5회, 승인 후 최소 30일 */
     static final int MAX_DOWNLOADS = 5;
     static final int ENTITLEMENT_DAYS = 30;
+    private static final Instant DEMO_DOWNLOAD_DEADLINE =
+            Instant.parse("2026-10-31T15:00:00Z"); // 11월 1일 00:00 KST
+
+    static Instant entitlementExpiry(Instant approvedAt) {
+        Instant normalExpiry = approvedAt.plus(ENTITLEMENT_DAYS, ChronoUnit.DAYS);
+        return normalExpiry.isBefore(DEMO_DOWNLOAD_DEADLINE)
+                ? DEMO_DOWNLOAD_DEADLINE : normalExpiry;
+    }
 
     public record Request(String eventId, String type, Long orderId,
                           List<Long> orderItemIds) {}
@@ -142,8 +150,7 @@ public class PaymentEventService {
         List<Long> itemIds = jdbc.queryForList(
                 "SELECT id FROM order_item WHERE order_id = ? ORDER BY id",
                 Long.class, req.orderId());
-        var expiresAt = Timestamp.from(Instant.now()
-                .plus(ENTITLEMENT_DAYS, ChronoUnit.DAYS));
+        var expiresAt = Timestamp.from(entitlementExpiry(Instant.now()));
         for (Long itemId : itemIds) {
             jdbc.update("INSERT INTO entitlement"
                             + "(order_item_id, status, expires_at, max_downloads) "

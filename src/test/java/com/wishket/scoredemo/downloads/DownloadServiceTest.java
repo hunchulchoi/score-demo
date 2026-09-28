@@ -234,6 +234,27 @@ class DownloadServiceTest {
     }
 
     @Test
+    void expiryCrossingDuringObjectOpenDoesNotConsumeOrDeliver() {
+        Instant boundary = Instant.parse("2026-10-31T15:00:00Z");
+        Clock crossingClock = mock(Clock.class);
+        when(crossingClock.instant()).thenReturn(boundary.minusNanos(1), boundary);
+        var storage = new com.wishket.scoredemo.storage.StorageProperties(
+                null, null, null, null, null, "score-demo-copies", false);
+        service = new DownloadService(jdbc, copies, s3, storage,
+                new DownloadProperties(), crossingClock);
+        long[] o = orderWithItem("buyer-a", "paid");
+        long ent = entitlement(o[1], "active", Timestamp.from(boundary), 5, 0);
+        readyCopy();
+
+        var result = service.open(o[0], o[1], "buyer-a");
+
+        assertThat(result.decision().code()).isEqualTo("ENTITLEMENT_EXPIRED");
+        assertThat(result.stream()).isNull();
+        assertThat(jdbc.queryForObject("SELECT download_count FROM entitlement "
+                + "WHERE id = ?", Integer.class, ent)).isZero();
+    }
+
+    @Test
     void expiryBoundaryConfigurableToInclusive() {
         var inclusive = new DownloadProperties();
         inclusive.setExpiryInclusive(true);
@@ -485,7 +506,8 @@ class DownloadServiceTest {
             jdbc.update("UPDATE entitlement SET status='revoked' WHERE id=?", ent);
             return 0;
         }).when(spyJdbc).update(org.mockito.ArgumentMatchers.startsWith(
-                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent));
+                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent),
+                org.mockito.ArgumentMatchers.any(Timestamp.class));
         var spyService = new DownloadService(spyJdbc, copies, s3,
                 new com.wishket.scoredemo.storage.StorageProperties(
                         null, null, null, null, null, "score-demo-copies", false),
@@ -513,7 +535,8 @@ class DownloadServiceTest {
             jdbc.update("UPDATE orders SET status='refunded' WHERE id=?", o[0]);
             return 0;
         }).when(spyJdbc).update(org.mockito.ArgumentMatchers.startsWith(
-                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent));
+                "UPDATE entitlement e SET"), org.mockito.ArgumentMatchers.eq(ent),
+                org.mockito.ArgumentMatchers.any(Timestamp.class));
         var spyService = new DownloadService(spyJdbc, copies, s3,
                 new com.wishket.scoredemo.storage.StorageProperties(
                         null, null, null, null, null, "score-demo-copies", false),

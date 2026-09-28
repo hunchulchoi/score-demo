@@ -1,5 +1,6 @@
 package com.wishket.scoredemo.downloads;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
@@ -146,8 +147,8 @@ public class DownloadService {
     /**
      * 판정 → private 객체 스트림 열기 → 카운트 차감 → 반환.
      * 카운트는 응답 시작 시점에 조건부 UPDATE로 차감한다 —
-     * {@code status='active' AND download_count < max_downloads}를 만족하는
-     * 행만 갱신되므로 동시 요청이 maxDownloads를 초과하지 않는다.
+     * {@code status='active' AND download_count < max_downloads}와 만료 경계를
+     * 다시 만족하는 행만 갱신되므로 동시 요청이 한도나 기한을 초과하지 않는다.
      * 차감 뒤 클라이언트가 중단해도 카운트는 소비된 것으로 간주한다(응답 시작 기준).
      */
     public OpenResult open(long orderId, long orderItemId, String buyerId) {
@@ -173,10 +174,11 @@ public class DownloadService {
             return new OpenResult(denyDelivery(d.entitlementId(), "STORAGE_ERROR"),
                     null, null);
         }
-        // 조건부 차감 — entitlement 상태·횟수와 함께 주문의 paid 상태도
-        // 같은 UPDATE에서 재확인해 판정↔차감 사이의 환불/취소 경합을 막는다
+        // 조건부 차감 — 권한 상태·횟수·만료와 주문 상태를 같은 UPDATE에서
+        // 재확인해 판정↔차감 사이의 환불/취소·만료 경합을 막는다.
         int updated;
         try {
+            String expiryOperator = props.isExpiryInclusive() ? ">=" : ">";
             updated = jdbc.update(
                     "UPDATE entitlement e SET download_count = e.download_count + 1, "
                             + "status = CASE WHEN e.download_count + 1 >= e.max_downloads "
@@ -184,16 +186,18 @@ public class DownloadService {
                             + "FROM order_item oi, orders o "
                             + "WHERE e.id = ? AND e.status = 'active' "
                             + "AND e.download_count < e.max_downloads "
+                            + "AND (e.expires_at IS NULL OR e.expires_at "
+                            + expiryOperator + " ?) "
                             + "AND oi.id = e.order_item_id AND o.id = oi.order_id "
                             + "AND o.status = 'paid'",
-                    d.entitlementId());
+                    d.entitlementId(), Timestamp.from(Instant.now(clock)));
         } catch (RuntimeException e) {
             // 차감 실패 시 열린 S3 스트림 누수 방지
             closeQuietly(obj);
             throw e;
         }
         if (updated == 0) {
-            // 판정과 차감 사이에 소진/회수/환불됨 — 재판정으로 실제 사유를 반환
+            // 판정과 차감 사이에 소진/회수/환불/만료됨 — 실제 사유를 재판정
             closeQuietly(obj);
             var fresh = evaluate(orderId, orderItemId, buyerId);
             if (fresh.kind() == Decision.Kind.ALLOWED) {
