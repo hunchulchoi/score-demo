@@ -149,6 +149,26 @@ class AuthzIntegrationTest {
                         + "/api/admin/cafe24/products/cleanup",
                 HttpMethod.POST, new HttpEntity<>(headers), Map.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // M4-3: 주문 조회·웹훅 이력은 운영자 전용, 수신 엔드포인트는 공개
+        assertThat(get("/api/admin/cafe24/webhooks", null).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/admin/cafe24/webhooks", buyer).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(get("/api/admin/cafe24/webhooks", op).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(get("/api/admin/cafe24/orders?start_date=2026-01-01&end_date=2026-01-02",
+                buyer).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        // 웹훅 POST는 미인증 공개 — mall_id 불일치/형식 오류만 거부
+        var wh = new HttpHeaders();
+        wh.setContentType(MediaType.APPLICATION_JSON);
+        var res = rest().exchange("http://localhost:" + port
+                        + "/api/cafe24/webhook",
+                HttpMethod.POST,
+                new HttpEntity<>("{\"event_no\":90025,\"resource\":"
+                        + "{\"mall_id\":\"other\"}}", wh), Map.class);
+        assertThat(res.getStatusCode()).isIn(HttpStatus.FORBIDDEN,
+                HttpStatus.OK); // 다른 몰이면 403, 맞으면 recorded
     }
 
     @Test
