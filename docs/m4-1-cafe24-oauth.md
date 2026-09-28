@@ -20,7 +20,7 @@
 3. `POST /api/v2/oauth/token`에 `Basic base64(client_id:secret)` +
    `grant_type=authorization_code` → 토큰을 `cafe24_token`에 저장
    (access 2h, refresh 14d — 카페24는 갱신마다 refresh도 회전, 이전 것 폐기)
-4. `GET /api/admin/cafe24/verify` → `GET /api/v2/admin/mall`에 Bearer 호출.
+4. `GET /api/admin/cafe24/verify` → `GET /api/v2/admin/products?limit=1`에 Bearer 호출(실측: `admin/mall`은 없는 경로라 404).
    401이면 갱신 후 1회 재시도, 실패 시 `needs_reauth`
 5. `accessToken()`은 만료 60초 전부터 선제 갱신(만료 파싱 불가 시에도 갱신 — fail closed)
 

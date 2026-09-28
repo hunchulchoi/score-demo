@@ -208,7 +208,7 @@ class Cafe24OAuthServiceTest {
 
         // 첫 호출 401 → 갱신 → 재시도 성공
         server.expect(requestTo(
-                "https://testmall.cafe24api.com/api/v2/admin/mall"))
+                "https://testmall.cafe24api.com/api/v2/admin/products?limit=1"))
                 .andExpect(header("Authorization", "Bearer AT-exp"))
                 .andExpect(header("X-Cafe24-Api-Version", "2025-03-01"))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
@@ -218,10 +218,10 @@ class Cafe24OAuthServiceTest {
                         tokenJson("AT-fresh", "RT-fresh"),
                         MediaType.APPLICATION_JSON));
         server.expect(requestTo(
-                "https://testmall.cafe24api.com/api/v2/admin/mall"))
+                "https://testmall.cafe24api.com/api/v2/admin/products?limit=1"))
                 .andExpect(header("Authorization", "Bearer AT-fresh"))
                 .andRespond(withSuccess(
-                        "{\"mall\":{\"mall_id\":\"testmall\"}}",
+                        "{\"products\":[]}",
                         MediaType.APPLICATION_JSON));
 
         var res = service.verifyMallApi();
@@ -353,7 +353,7 @@ class Cafe24OAuthServiceTest {
                 Instant.parse("2026-01-01T01:00:00Z"),
                 Instant.parse("2026-01-14T00:00:00Z"));
         server.expect(requestTo(
-                "https://testmall.cafe24api.com/api/v2/admin/mall"))
+                "https://testmall.cafe24api.com/api/v2/admin/products?limit=1"))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
         server.expect(requestTo(
                 "https://testmall.cafe24api.com/api/v2/oauth/token"))

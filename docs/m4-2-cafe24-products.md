@@ -53,7 +53,7 @@
 `shop_no=1`, `product_name`, `description`, `price`, `supply_price`,
 `display=T`, `selling=T`, `custom_product_code`. 이름·설명에 "DEMO/합성"
 표기로 실상품과 구분한다. 카테고리·이미지·디지털상품 유형 등의 추가 필드는
-라이브 호출에서 수용 여부를 확인해 기록할 예정이다(§미검증).
+라이브 호출에서 수용 여부를 확인해 기록한다(§실측).
 
 ## 호출 제한·인증 대응
 
@@ -75,17 +75,42 @@
 - 둘 다 실패 → `failed` + 코드
 - 비노출만으로 정리된 상품은 몰 관리자 화면에서 수동 삭제한다(절차)
 
-## 미검증 (사실 기록)
+## 실 upstream 증빙 (2026-09-28, 테스트몰 `nettlica`)
 
-- **실 upstream 호출 미검증**: 카페24 OAuth 브라우저 동의가 아직
-  완료되지 않아(리다이렉트 도메인 프록시 배선 대기) 실제 Admin API
-  요청·응답·스크린샷 증빙은 보류. 동의 완료 후
-  `POST /sync → GET /products → sync 재실행(중복0) → cleanup` 순서로 증빙.
-- 본문 봉투(`{"request":{...}}`)·`custom_product_code` 검색·필수 필드
-  조합은 카페24 문서/관례 기반 — 실 4xx 시 필드를 조정하고 이 문서에
-  실측값을 기록한다.
+OAuth 동의 완료 후 실제 Admin API로 전 체인을 검증했다:
+
+| 단계 | 호출 | 실측 결과 |
+|---|---|---|
+| 연결 확인 | verify → `GET /admin/products?limit=1` | `{"status":"ok","upstreamStatus":200}` |
+| 생성 | `POST /sync` → `POST /admin/products` ×3 | `created=3`, product_no **11/12/13** |
+| 조회 | `GET /admin/products/11` 직접 호출 | `custom_product_code=DEMO-PROD-SCORE-001`, `price=10000.00` — 외부키 정착 확인 |
+| 가격 드리프트 | upstream PUT price→7777 후 sync | `updated=1, unchanged=2` — 드리프트 감지 후 원복 |
+| 멱등 | sync 재실행 | `unchanged=3`, POST/PUT 없음 — 중복 0 |
+| 정리 | `POST /cleanup` → DELETE ×3 | `deleted=3` — 목록·검색에서 소거 확인 |
+
+### 실측으로 확인된 사실 (문서/관례와 달랐던 것 포함)
+
+- **API 버전은 앱이 정한다**: 개발자 앱의 default version `2026-09-01`.
+  `X-Cafe24-Api-Version: 2025-03-01`로 요청하면
+  `{"error":{"code":400,"message":"... not available ..."}}` —
+  `.env`의 `CAFE24_API_VERSION`을 앱 버전에 맞춰야 한다.
+- **`GET /admin/mall`은 존재하지 않음** (404 "No API found") —
+  연결 검증(verify)은 `GET /admin/products?limit=1`으로 바꿨다.
+- **DELETE는 소프트 삭제**: 삭제된 상품은 `GET /products` 목록과
+  `custom_product_code` 검색에서 제외되지만 `GET /products/{no}`로는
+  레코드가 조회된다(`display/selling` 플래그도 유지). 비노출 폴백과는
+  별개의 동작이며, 쇼핑몰 카탈로그에서 사라진 것으로 정리 완료를 판정.
+- **요청 봉투 `{"request":{...}}` 정상 수용** — shop_no/name/price/
+  display/selling/custom_product_code 조합으로 생성·갱신 모두 성공.
+- `price_excluding_tax`는 upstream이 자동 계산해 채운다(10000 → 9091).
+- 실패 경로도 실측: 버전 오기 전 호출이 `UPSTREAM_400_400`으로
+  `last_error`에 기록됐고, 다음 sync에서 정상 재시도로 복구됐다.
+
+## 미검증 (남은 것)
+
 - 이미지(`POST /products/images`), 카테고리 배정, 미리보기 연결은
   지원 범위 확인 대상 — MVP 피드에는 미포함.
+- 429 실측(테스트몰에서 유도 불가) — 로직은 mock 테스트로만 검증됨.
 
 ## 테스트
 

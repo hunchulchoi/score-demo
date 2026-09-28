@@ -192,8 +192,9 @@ public class Cafe24OAuthService {
         }
     }
 
-    /** 토큰으로 admin/mall을 호출해 연동이 살아있는지 검증한다. 401이면
-     *  갱신 후 한 번만 재시도하고, 그래도 실패하면 needs_reauth를 돌려준다. */
+    /** 토큰으로 admin/products를 호출해 연동이 살아있는지 검증한다. 401이면
+     *  갱신 후 한 번만 재시도하고, 그래도 실패하면 needs_reauth를 돌려준다.
+     *  (admin/mall은 이 API 버전에 없는 경로 — 404 "No API found") */
     public Map<String, Object> verifyMallApi() {
         if (jdbc.queryForList("SELECT mall_id FROM cafe24_token WHERE mall_id = ?",
                 props.mallId()).isEmpty()) {
@@ -218,7 +219,8 @@ public class Cafe24OAuthService {
     }
 
     private Map<String, Object> callMallApi(String token) {
-        String url = "https://" + props.mallId() + ".cafe24api.com/api/v2/admin/mall";
+        String url = "https://" + props.mallId()
+                + ".cafe24api.com/api/v2/admin/products?limit=1";
         int status;
         try (var res = http.get().uri(url)
                 .header("Authorization", "Bearer " + token)
