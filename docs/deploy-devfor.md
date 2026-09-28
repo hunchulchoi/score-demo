@@ -54,6 +54,36 @@ Portainer Git 스택으로 배포하는 설정. 로컬 개발용 `compose.yaml` 
   첫 기동이 실패하면 컨테이너가 Exited로 남지만, sablier가 다음 요청 때
   다시 start하므로 자연 복구된다.
 
+## CD — 태그 push 시 자동 리빌드 (2026-09-28 설정)
+
+```
+git tag vX.Y.Z && git push origin vX.Y.Z
+  → Forgejo repo webhook (id 10, events=push, branch_filter=`refs/tags/*`)
+  → POST https://portainer.devfor.link/api/stacks/webhooks/<uuid>
+  → Portainer stack 17 auto-update: git pull + build + redeploy
+```
+
+- 스택은 `refs/heads/main`을 추적한다. 태그 push는 트리거일 뿐이며
+  실제 배포 대상은 항상 main HEAD이다.
+- `AutoUpdate.ForceUpdate=true`로 설정해 커밋 해시가 같아도 리빌드한다
+  (spacebook과 다른 점 — spacebook은 hash 동일 시 스킵).
+  태그를 이미 배포된 커밋에 붙여도 재배포된다.
+- `ForcePullImage=true`도 설정됨.
+- 검증: `v0.0.1` 태그 push → webhook 204 → pull → build → 재배포 →
+  컨테이너 재생성·healthy·HTTPS 200 확인.
+
+### 운영 주의사항
+
+- Portainer `POST /api/stacks/{id}/git`은 body의 `env`를 **통째로 교체**한다.
+  API로 git 설정을 바꿀 때 반드시 기존 `Env`를 GET해서 그대로 포함시킬 것.
+  빈 body로 호출하면 스택 env 전체가 날아간다(실제 사고 있었음 — 컨테이너
+  inspect에서 복구함).
+- 커밋 push만으로는 배포되지 않는다(태그만 필터 통과). 커밋+태그를 같이
+  push하는 게 릴리스 표준 절차.
+- webhook URL의 `<uuid>`는 인증 없는 트리거 엔드포인트 — 외부 노출 금지.
+- 수동 재배포: Portainer UI → Stacks → score-demo → Pull and redeploy
+  또는 webhook URL에 POST (204=수락).
+
 ## 검증
 
 ```bash
