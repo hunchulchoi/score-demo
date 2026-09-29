@@ -97,7 +97,8 @@ public class AdminOrdersController {
             item.put("entitlement", ent);
             item.put("attempts", jdbc.queryForList(
                     "SELECT decision, reason, attempted_at FROM download_attempt "
-                            + "WHERE entitlement_id = ? ORDER BY id", entId)
+                            + "WHERE entitlement_id = ? "
+                            + "ORDER BY attempted_at, id", entId)
                     .stream().map(a -> {
                         var v = new java.util.LinkedHashMap<String, Object>();
                         v.put("decision", a.get("decision"));
@@ -130,7 +131,8 @@ public class AdminOrdersController {
         // M3-1: 생성 파이프라인의 단계별 실패 기록 — 실패 사유/재시도 가능 여부
         item.put("copyAttempts", jdbc.queryForList(
                 "SELECT stage, code, retryable, detail, created_at "
-                        + "FROM copy_attempt WHERE order_item_id = ? ORDER BY id",
+                        + "FROM copy_attempt WHERE order_item_id = ? "
+                        + "ORDER BY created_at, id",
                 itemId)
                 .stream().map(a -> {
                     var v = new java.util.LinkedHashMap<String, Object>();

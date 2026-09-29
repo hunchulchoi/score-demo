@@ -148,6 +148,16 @@ class DemoDataSeederTest {
                         + "(SELECT min(attempted_at) FROM download_attempt "
                         + " WHERE entitlement_id = e.id AND decision='denied')",
                 Integer.class)).isEqualTo(2);
+        // 주문 생성 시각은 가장 이른 시도 이력보다 앞서야 한다
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM orders o JOIN order_item i "
+                        + "ON i.order_id = o.id WHERE i.product_id IN "
+                        + "('prod-score-004','prod-score-005','prod-score-006') "
+                        + "AND o.created_at < (SELECT min(da.attempted_at) "
+                        + " FROM download_attempt da JOIN entitlement e "
+                        + " ON e.id = da.entitlement_id "
+                        + " WHERE e.order_item_id = i.id)",
+                Integer.class)).isEqualTo(3);
     }
 
     @Test

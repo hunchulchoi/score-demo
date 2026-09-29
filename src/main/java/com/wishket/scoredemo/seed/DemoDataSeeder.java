@@ -202,6 +202,21 @@ public class DemoDataSeeder {
                         + "(SELECT count(*) FROM download_attempt "
                         + " WHERE entitlement_id = ? AND decision = 'allowed')",
                 entId, entId, entId);
+        // seq31 후속: 주문 생성 시각이 시도 이력보다 앞서야 한다 —
+        // '주문 전에 다운로드'로 읽히지 않게 생성 시각을 당긴다
+        jdbc.update(
+                "UPDATE orders SET created_at = "
+                        + "(SELECT min(da.attempted_at) - interval '1 hour' "
+                        + " FROM download_attempt da JOIN entitlement e2 "
+                        + "  ON e2.id = da.entitlement_id "
+                        + " WHERE e2.order_item_id = ?) "
+                        + "WHERE id = (SELECT order_id FROM order_item "
+                        + " WHERE id = ?) "
+                        + "AND created_at > (SELECT min(da.attempted_at) "
+                        + " FROM download_attempt da JOIN entitlement e2 "
+                        + "  ON e2.id = da.entitlement_id "
+                        + " WHERE e2.order_item_id = ?)",
+                itemId, itemId, itemId);
     }
 
     private static java.time.Instant toInstant(Object... ts) {
