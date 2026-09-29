@@ -23,9 +23,18 @@ public class DemoDataSeeder {
     private static final Logger log = LoggerFactory.getLogger(DemoDataSeeder.class);
 
     private final JdbcTemplate jdbc;
+    private final org.springframework.beans.factory.ObjectProvider<com.wishket.scoredemo.copies.CopyService> copies;
 
-    public DemoDataSeeder(JdbcTemplate jdbc) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public DemoDataSeeder(JdbcTemplate jdbc,
+                          org.springframework.beans.factory.ObjectProvider<com.wishket.scoredemo.copies.CopyService> copies) {
         this.jdbc = jdbc;
+        this.copies = copies;
+    }
+
+    /** 테스트용 — 사본 생성 없이 시드만 */
+    DemoDataSeeder(JdbcTemplate jdbc) {
+        this(jdbc, null);
     }
 
     public void run() {
@@ -78,11 +87,21 @@ public class DemoDataSeeder {
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("denied", "ENTITLEMENT_EXHAUSTED"));
-        // 사본 생성 실패 이력: M3-1의 stage/code 규약을 그대로 사용
+        // 사본 생성 실패 이력: M3-1의 stage/code 규약을 그대로 사용.
+        // retryable 실패 뒤의 "재시도 성공"은 실제 사본 생성으로 증명 —
+        // 실패 시도 옆에 준비 완료 사본이 보인다
         seedCopyAttempt(exhaustedItem, "upload", "S3_ERROR", true,
                 "합성 재시도 가능 실패 — 이후 재시도로 성공한 이력 시연용");
         seedCopyAttempt(lateItem, "render", "PDF_REJECTED", false,
                 "합성 입력 거부 — 재시도 불가 실패 시연용");
+        if (copies != null && exhaustedItem != null) {
+            try {
+                copies.getIfAvailable().getOrCreate(exhaustedItem);
+            } catch (RuntimeException e) {
+                log.warn("시연용 사본 생성 실패 — 재시도 성공 이력은 건너뜀: {}",
+                        e.getMessage());
+            }
+        }
     }
 
     private void seedAttempts(Long itemId, AttemptSpec... specs) {
@@ -96,26 +115,40 @@ public class DemoDataSeeder {
         if (entId == null) {
             return;
         }
-        // (decision, reason)별 목표 건수에서 이미 있는 수를 뺀 만큼만 삽입
-        var wanted = new java.util.LinkedHashMap<String, Integer>();
+        // 구버전 시드가 reason을 문자열 'null'로 심은 흔적을 먼저 정리 —
+        // 정리 후에 카운트해야 목표 건수가 정확하다
+        jdbc.update("UPDATE download_attempt SET reason = NULL "
+                + "WHERE entitlement_id = ? AND reason = 'null'", entId);
+        // (decision, reason)별 목표 건수에서 이미 있는 수를 뺀 만큼만 삽입.
+        // 키는 문자열 결합이 아니라 레코드 — reason=null이 "null"로
+        // 문자열화되는 걸 막는다.
+        var wanted = new java.util.LinkedHashMap<AttemptSpec, Integer>();
         for (var s : specs) {
-            wanted.merge(s.decision() + "|" + s.reason(), 1, Integer::sum);
+            wanted.merge(s, 1, Integer::sum);
         }
-        wanted.forEach((key, target) -> {
-            String decision = key.substring(0, key.indexOf('|'));
-            String reason = key.substring(key.indexOf('|') + 1);
+        wanted.forEach((spec, target) -> {
             int have = jdbc.queryForObject(
                     "SELECT count(*) FROM download_attempt "
                             + "WHERE entitlement_id = ? AND decision = ? "
                             + "AND reason IS NOT DISTINCT FROM ?",
-                    Integer.class, entId, decision, reason);
+                    Integer.class, entId, spec.decision(), spec.reason());
             for (int i = Math.max(have, 0); i < target; i++) {
                 jdbc.update(
                         "INSERT INTO download_attempt(entitlement_id, decision,"
                                 + " reason) VALUES (?, ?, ?)",
-                        entId, decision, reason);
+                        entId, spec.decision(), spec.reason());
             }
         });
+        // allowed 이력 수와 download_count를 일치시킨다 — 기존 시드가
+        // 이전 규격(count=0)으로 남아 있어도 화면의 남은 횟수와 이력이 맞게
+        jdbc.update(
+                "UPDATE entitlement SET download_count = "
+                        + "(SELECT count(*) FROM download_attempt "
+                        + " WHERE entitlement_id = ? AND decision = 'allowed') "
+                        + "WHERE id = ? AND download_count < "
+                        + "(SELECT count(*) FROM download_attempt "
+                        + " WHERE entitlement_id = ? AND decision = 'allowed')",
+                entId, entId, entId);
     }
 
     private void seedCopyAttempt(Long itemId, String stage, String code,
