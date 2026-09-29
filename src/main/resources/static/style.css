@@ -644,7 +644,7 @@ main {
 }
 .order-list {
   display:grid;
-  gap:10px
+  gap:8px
 }
 .order-item {
   width:100%;
@@ -655,8 +655,8 @@ main {
   border:1px solid #e7e3d9;
   background:var(--surface);
   border-radius:12px;
-  padding:19px 20px;
-  min-height:98px;
+  padding:12px 16px;
+  min-height:64px;
   box-shadow:0 8px 24px rgba(43,43,46,.035);
   transition:border-color .28s ease,background .28s ease,transform .28s ease,box-shadow .28s ease
 }
@@ -689,7 +689,7 @@ main {
 .order-item-end {
   display:grid;
   justify-items:end;
-  gap:12px
+  gap:8px
 }
 .order-arrow {
   font-size:18px;
