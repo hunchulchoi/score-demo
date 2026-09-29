@@ -113,6 +113,44 @@ class DemoDataSeederTest {
     }
 
     @Test
+    void attemptTimestampsPrecedeRevokeAndExpiry() {
+        new DemoDataSeeder(jdbc).run();
+
+        // 환불 주문: allowed < revoked_at < denied(ORDER_NOT_PAID)
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM entitlement e JOIN order_item i "
+                        + "ON i.id = e.order_item_id "
+                        + "JOIN download_attempt da ON da.entitlement_id = e.id "
+                        + "WHERE i.product_id = 'prod-score-004' "
+                        + "AND ((da.decision = 'allowed' "
+                        + "       AND da.attempted_at < e.revoked_at) "
+                        + "  OR (da.decision = 'denied' "
+                        + "       AND da.attempted_at > e.revoked_at))",
+                Integer.class)).isEqualTo(2);
+        // 만료 주문: allowed < expires_at < denied(ENTITLEMENT_EXPIRED)
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM entitlement e JOIN order_item i "
+                        + "ON i.id = e.order_item_id "
+                        + "JOIN download_attempt da ON da.entitlement_id = e.id "
+                        + "WHERE i.product_id = 'prod-score-005' "
+                        + "AND ((da.decision = 'allowed' "
+                        + "       AND da.attempted_at < e.expires_at) "
+                        + "  OR (da.decision = 'denied' "
+                        + "       AND da.attempted_at > e.expires_at))",
+                Integer.class)).isEqualTo(2);
+        // 소진 주문: allowed 둘 다 denied 이전
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM entitlement e JOIN order_item i "
+                        + "ON i.id = e.order_item_id "
+                        + "JOIN download_attempt da ON da.entitlement_id = e.id "
+                        + "WHERE i.product_id = 'prod-score-006' AND "
+                        + "da.decision = 'allowed' AND da.attempted_at < "
+                        + "(SELECT min(attempted_at) FROM download_attempt "
+                        + " WHERE entitlement_id = e.id AND decision='denied')",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
     void seedsCopyAttemptFailures() {
         new DemoDataSeeder(jdbc).run();
 

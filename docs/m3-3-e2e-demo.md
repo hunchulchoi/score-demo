@@ -94,3 +94,11 @@ A/B 사본의 ID가 다른지 검증한다. 자동 E2E는 `PDFTextStripper`로 �
 경로라 entitlement FK 없이 download_attempt에 남길 수 없다 — 의도된
 동작이며 앱 로그로만 확인된다. `allowed`는 download_count와 합을
 맞춘다(소진 2/2 = allowed×2).
+
+### 시도 이력 시각 정렬 (seq31)
+
+시드 이력의 `attempted_at`은 권한의 무효화 시각을 앵커로 잡는다 —
+`allowed`는 `revoked_at`/`expires_at` **이전**, `denied`는 **이후**로
+배치해 운영자 화면이 '허용 → 회수/만료 → 거부' 순으로 읽힌다. 재실행
+시 잘못된 시각의 기존 행은 삽입이 아니라 UPDATE로 목표 시각에
+정규화되므로 중복·역전이 생기지 않는다.

@@ -63,7 +63,9 @@ public class DemoDataSeeder {
         seedAttemptHistory(refunded, expired, exhausted, expiredLate);
     }
 
-    private record AttemptSpec(String decision, String reason) {}
+    /** decision·reason과 앵커(회수/만료/현재) 기준 시각 오프셋(초). */
+    private record AttemptSpec(String decision, String reason,
+                               long offsetSeconds) {}
 
     /**
      * 사유별 download_attempt 이력을 심는다. entitlement가 있어야 기록이
@@ -74,26 +76,34 @@ public class DemoDataSeeder {
      */
     private void seedAttemptHistory(Long refundedItem, Long expiredItem,
                                     Long exhaustedItem, Long lateItem) {
+        // 시각 규칙(seq31): allowed는 권한 무효화 이전, denied는 이후 —
+        // 운영자 화면이 '허용 → 회수/만료 → 거부' 순으로 읽혀야 한다.
+        // 앵커는 revoked_at → expires_at → 없으면 현재 시각.
         // 환불 주문: 결제~다운로드 1회 → 환불 → 재시도는 ORDER_NOT_PAID 거부
         seedAttempts(refundedItem,
-                new AttemptSpec("allowed", null),
-                new AttemptSpec("denied", "ORDER_NOT_PAID"));
+                new AttemptSpec("allowed", null, -7_200),
+                new AttemptSpec("denied", "ORDER_NOT_PAID", 3_600));
         // 만료 권한: 유효기간 내 1회 다운로드 → 만료 후 재시도는 거부
         seedAttempts(expiredItem,
-                new AttemptSpec("allowed", null),
-                new AttemptSpec("denied", "ENTITLEMENT_EXPIRED"));
-        // 소진 권한: 2/2 사용(=download_count) → 추가 요청은 거부
-        seedAttempts(exhaustedItem,
-                new AttemptSpec("allowed", null),
-                new AttemptSpec("allowed", null),
-                new AttemptSpec("denied", "ENTITLEMENT_EXHAUSTED"));
+                new AttemptSpec("allowed", null, -86_400),
+                new AttemptSpec("denied", "ENTITLEMENT_EXPIRED", 3_600));
+        // 소진 권한: 2/2 사용(=download_count) → 추가 요청은 거부.
+        // 회수·만료 앵커가 없으므로 현재 시각 기준 과거로 심는다
+        seedAttempts(exhaustedItem, java.time.Instant.now(),
+                new AttemptSpec("allowed", null, -7_200),
+                new AttemptSpec("allowed", null, -3_600),
+                new AttemptSpec("denied", "ENTITLEMENT_EXHAUSTED", -1_800));
         // 사본 생성 실패 이력: M3-1의 stage/code 규약을 그대로 사용.
         // retryable 실패 뒤의 "재시도 성공"은 실제 사본 생성으로 증명 —
         // 실패 시도 옆에 준비 완료 사본이 보인다
         seedCopyAttempt(exhaustedItem, "upload", "S3_ERROR", true,
-                "합성 재시도 가능 실패 — 이후 재시도로 성공한 이력 시연용");
+                "합성 재시도 가능 실패 — 이후 재시도로 성공한 이력 시연용",
+                java.sql.Timestamp.from(java.time.Instant.now()
+                        .minusSeconds(9_000)));
         seedCopyAttempt(lateItem, "render", "PDF_REJECTED", false,
-                "합성 입력 거부 — 재시도 불가 실패 시연용");
+                "합성 입력 거부 — 재시도 불가 실패 시연용",
+                java.sql.Timestamp.from(java.time.Instant.now()
+                        .minusSeconds(10_800)));
         if (copies != null && exhaustedItem != null) {
             try {
                 copies.getIfAvailable().getOrCreate(exhaustedItem);
@@ -105,16 +115,30 @@ public class DemoDataSeeder {
     }
 
     private void seedAttempts(Long itemId, AttemptSpec... specs) {
+        seedAttempts(itemId, null, specs);
+    }
+
+    private void seedAttempts(Long itemId, java.time.Instant anchorOverride,
+                              AttemptSpec... specs) {
         if (itemId == null) {
             return;
         }
-        Long entId = jdbc.query(
-                        "SELECT id FROM entitlement WHERE order_item_id = ?",
-                        (rs, n) -> rs.getLong(1), itemId)
-                .stream().findFirst().orElse(null);
-        if (entId == null) {
+        var ctx = jdbc.queryForList(
+                "SELECT e.id AS ent_id, e.revoked_at, e.expires_at, "
+                        + "o.created_at AS order_created "
+                        + "FROM entitlement e "
+                        + "JOIN order_item i ON i.id = e.order_item_id "
+                        + "JOIN orders o ON o.id = i.order_id "
+                        + "WHERE e.order_item_id = ? LIMIT 1",
+                itemId);
+        if (ctx.isEmpty()) {
             return;
         }
+        Long entId = ((Number) ctx.get(0).get("ent_id")).longValue();
+        java.time.Instant anchor = anchorOverride != null ? anchorOverride
+                : toInstant(ctx.get(0).get("revoked_at"),
+                        ctx.get(0).get("expires_at"),
+                        ctx.get(0).get("order_created"));
         // 구버전 시드가 reason을 문자열 'null'로 심은 흔적을 먼저 정리 —
         // 정리 후에 카운트해야 목표 건수가 정확하다
         jdbc.update("UPDATE download_attempt SET reason = NULL "
@@ -126,17 +150,46 @@ public class DemoDataSeeder {
         for (var s : specs) {
             wanted.merge(s, 1, Integer::sum);
         }
+        // 모든 spec의 목표 시각 — 이미 다른 spec에 배정된 행은 훔치지 않는다
+        var targets = wanted.keySet().stream()
+                .map(s -> java.sql.Timestamp.from(
+                        anchor.plusSeconds(s.offsetSeconds())))
+                .toList();
         wanted.forEach((spec, target) -> {
+            var at = java.sql.Timestamp.from(
+                    anchor.plusSeconds(spec.offsetSeconds()));
             int have = jdbc.queryForObject(
                     "SELECT count(*) FROM download_attempt "
                             + "WHERE entitlement_id = ? AND decision = ? "
-                            + "AND reason IS NOT DISTINCT FROM ?",
-                    Integer.class, entId, spec.decision(), spec.reason());
-            for (int i = Math.max(have, 0); i < target; i++) {
+                            + "AND reason IS NOT DISTINCT FROM ? "
+                            + "AND attempted_at = ?",
+                    Integer.class, entId, spec.decision(), spec.reason(), at);
+            // 이전 실행이 심은 같은 (decision,reason)의 시각이 틀린 행은
+            // 이 spec의 시각으로 옮긴다 — 중복 삽입 대신 정규화. 목표 시각
+            // 목록에 있는(다른 spec이 배정한) 행은 건드리지 않는다
+            if (have < target) {
+                String notIn = targets.stream()
+                        .map(t -> "?")
+                        .reduce((a, b) -> a + "," + b).orElse("NULL");
+                var args = new java.util.ArrayList<Object>();
+                args.add(at); args.add(entId); args.add(spec.decision());
+                args.add(spec.reason()); args.addAll(targets);
+                args.add(target - have);
+                have += jdbc.update(
+                        "UPDATE download_attempt SET attempted_at = ? "
+                                + "WHERE id IN (SELECT id FROM download_attempt "
+                                + " WHERE entitlement_id = ? AND decision = ? "
+                                + " AND reason IS NOT DISTINCT FROM ? "
+                                + " AND attempted_at NOT IN (" + notIn + ")"
+                                + " ORDER BY id LIMIT ?)",
+                        args.toArray());
+            }
+            for (int i = have; i < target; i++) {
                 jdbc.update(
-                        "INSERT INTO download_attempt(entitlement_id, decision,"
-                                + " reason) VALUES (?, ?, ?)",
-                        entId, spec.decision(), spec.reason());
+                        "INSERT INTO download_attempt(entitlement_id, "
+                                + "decision, reason, attempted_at) "
+                                + "VALUES (?, ?, ?, ?)",
+                        entId, spec.decision(), spec.reason(), at);
             }
         });
         // allowed 이력 수와 download_count를 일치시킨다 — 기존 시드가
@@ -151,8 +204,21 @@ public class DemoDataSeeder {
                 entId, entId, entId);
     }
 
+    private static java.time.Instant toInstant(Object... ts) {
+        for (Object t : ts) {
+            if (t instanceof java.sql.Timestamp x) {
+                return x.toInstant();
+            }
+            if (t instanceof java.time.OffsetDateTime x) {
+                return x.toInstant();
+            }
+        }
+        return java.time.Instant.now();
+    }
+
     private void seedCopyAttempt(Long itemId, String stage, String code,
-                                 boolean retryable, String detail) {
+                                 boolean retryable, String detail,
+                                 java.sql.Timestamp createdAt) {
         if (itemId == null) {
             return;
         }
@@ -163,8 +229,9 @@ public class DemoDataSeeder {
         if (have == 0) {
             jdbc.update(
                     "INSERT INTO copy_attempt(order_item_id, stage, code, "
-                            + "retryable, detail) VALUES (?, ?, ?, ?, ?)",
-                    itemId, stage, code, retryable, detail);
+                            + "retryable, detail, created_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?)",
+                    itemId, stage, code, retryable, detail, createdAt);
         }
     }
 
