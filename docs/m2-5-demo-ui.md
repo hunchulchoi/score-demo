@@ -62,3 +62,11 @@
   횟수 소진 → `ENTITLEMENT_EXHAUSTED`/`DOWNLOAD_LIMIT_EXCEEDED`;
   환불 → 운영자가 이벤트 전송 후 `ORDER_NOT_PAID`
 - 운영자 화면에서 같은 시도가 download_attempt 이력으로 대응되는 것을 확인
+
+## 시각 표기 (2026-09-29 추가)
+
+API는 모든 시각을 UTC ISO-8601(`Z`)로 반환하고, 화면은
+`Intl.DateTimeFormat`(timeZone `Asia/Seoul`)로 변환해 표시한다.
+날짜만 보이는 자리는 KST 기준 날짜, 시각 자리는
+`YYYY-MM-DD HH:mm:ss KST` 형식 — UTC 새벽/저녁의 날짜 경계도 KST로
+맞춰진다. 검증은 `app-kst.test.mjs`가 vm에서 직접 평가한다.

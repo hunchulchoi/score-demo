@@ -2,8 +2,24 @@
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g,
   (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const dateLabel = (value) => value ? String(value).slice(0, 10) : '—';
-const dateTimeLabel = (value) => value ? String(value).replace('T', ' ').slice(0, 19) : '—';
+// API 시각은 UTC ISO — 화면은 Asia/Seoul(KST)로 변환해 표기한다
+const KST_DATE = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
+const KST_TIME = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const parseDate = (value) => {
+  if (!value) return null;
+  const d = new Date(String(value));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+const dateLabel = (value) => {
+  const d = parseDate(value);
+  return d ? KST_DATE.format(d) : '—';
+};
+const dateTimeLabel = (value) => {
+  const d = parseDate(value);
+  return d ? `${KST_DATE.format(d)} ${KST_TIME.format(d)} KST` : '—';
+};
 const STATUS_LABELS = { paid: '결제 완료', pending: '결제 대기', refunded: '환불 완료', canceled: '취소', cancelled: '취소', active: '사용 가능', revoked: '권한 회수', expired: '기간 만료', exhausted: '횟수 소진', ready: '준비 완료', generating: '생성 중', failed: '생성 실패' };
 function statusLabel(value) { return STATUS_LABELS[String(value ?? '').toLowerCase()] || String(value ?? '상태 없음'); }
 function statusTone(value) {
