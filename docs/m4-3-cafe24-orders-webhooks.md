@@ -91,3 +91,19 @@
 따라서 이 테스트 환경의 주문 실시간 수신은 **미검증/현재 UI에서 등록 불가**로 남긴다. 웹훅 수신·상태 전이의 M2/M3 모의 검증을 실제 Cafe24 수신 증빙으로 바꾸어 적지 않는다. 실운영 설계에서는 주문 조회 폴링(상태 재확인, 지연·중복·재시도 및 환불 회수 정책 포함)을 대안으로 두되, 테스트몰에서 무통장입금 등 비실결제 주문을 생성한 뒤 `pending → paid → cancelled/refunded`의 실제 API 상태/응답을 따로 확보해야 한다. WebHook URL 시크릿은 문서/스크린샷에 기록하지 않는다.
 
 참고: [일반 앱 WebHook 안내](https://developers.cafe24.com/app/front/app/develop/webhook/manage), [Data Bridge 샘플 이벤트](https://developers.cafe24.com/app/front/cafe24bridge/setWebhook/sampleWebhook).
+
+## 2026-09-29 무통장입금 DEMO 주문 상태 전이 실측
+
+이 절은 위의 '주문 생성 대기/상태 미검증' 표를 갱신한다. 일반 앱 주문 WebHook 등록 불가/실시간 수신 미검증 판단은 그대로 유지한다.
+
+- 테스트몰 nettlica, 비회원 주문 `20260929-0000014`: [DEMO] 합성 악보 상품 14/15/16 각 1개, 상품 30,000원 + 배송비 2,500원 = 32,500원. 무통장입금 테스트 계좌(기타 / 0000-000-00000 / DEMO 입금금지)를 사용했다. 실제 입금, PG 승인, 환불 송금, 배송은 없었다.
+- 조회 경로: 운영자 세션 `GET /api/admin/cafe24/orders/20260929-0000014` (각 단계 HTTP 200). 목록 `GET /api/admin/cafe24/orders?start_date=2026-09-29&end_date=2026-09-29&limit=20`도 최종 HTTP 200, `count: 1`로 같은 주문을 반환했다.
+
+| 관측 단계 (KST) | Cafe24 관리자 UI | 단건 조회 응답의 주요 필드 |
+| --- | --- | --- |
+| 13:06:45 주문 생성 | 입금전 | `paid: F`, `canceled: F`, `payment_amount: 0.00`, `total_amount_due: 32500.00` |
+| 13:10:59 수동 입금확인 | 결제완료/배송준비중 | `paid: T`, `canceled: F`, `payment_amount: 32500.00`, `total_amount_due: 0.00` |
+| 13:17:49 전체 취소 접수 | 취소처리중/환불전 | `paid: T`, `canceled: T`, `payment_amount: 0.00` |
+| 이후 관리자 환불완료 처리 | 취소 3건, 환불 1건(환불완료, 번호 `C20260929-0000001`, 32,500원) | `paid: T`, `canceled: T`, `payment_amount: 0.00`, `cancel_date: 2026-09-29T13:17:49+09:00` |
+
+환불 완료 표기는 관리자 수동 처리 결과다. 현금 환불 방식은 운영자의 별도 송금이 필요하다고 UI에 표시되지만 이 DEMO에서는 송금하지 않았고, 테스트 사유/처리 메모에도 이를 명시했다. SMS/자동메일 발송은 제외했다. 현재 조회 API의 `paid`/`canceled`/금액만으로는 '취소처리중·환불전'과 '환불완료'를 구분할 수 없다. 환불완료는 관리자 UI에서 별도 확인한 사실이며, 별도 환불 상세 조회·정규화 구현 및 자동 회수 전이는 미검증이다. 이 결과를 실제 PG 승인·정산·환불 검증 또는 실시간 WebHook 수신 증빙으로 해석하지 않는다.
