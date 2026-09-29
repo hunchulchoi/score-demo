@@ -1,0 +1,10 @@
+== M4-4 카페24 연결 데모 — http://localhost:8080 ==
+PASS  0  GET /actuator/health → 200
+PASS  1  operator 로그인
+PASS  2  카페24 연결 상태 connected (nettlica)
+PASS  3  상품 동기화 — created=0 updated=3 unchanged=0 skipped=0
+PASS  4  upstream 주문 조회(참조) — 최근 30일 count=1  ※ 카페24 주문은 로컬 주문과 연결되지 않음
+PASS  5  웹훅 수신 이력 — 0건 (실시간 주문 이벤트는 테스트 앱 미제공 — 문서 §참조)
+PASS  6  모의 결제 승인 payment.approved → order #1 paid (명시적 모의 단계)
+PASS  7  구매자 다운로드 → 200, 워터마크 TRC-8FAE6AA683CD 추출 확인
+== 완료 — 증빙은 docs/evidence/m4-4 ==
