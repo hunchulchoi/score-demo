@@ -28,6 +28,7 @@ public class PdfQualityVerifier {
     private static final double BODY_FROM = 0.40;
     private static final double BODY_TO = 0.80;
     private static final int MIN_FOOTER_DIFF = 50;
+    private static final int STRONG_DIFF_THRESHOLD = 60;
 
     public record PageResult(int page, boolean ok, List<String> failures) {}
 
@@ -126,8 +127,11 @@ public class PdfQualityVerifier {
                 if (diffPixels(before, after, FOOTER_FROM, 1.0) < MIN_FOOTER_DIFF) {
                     pf.add("푸터 워터마크 미검출");
                 }
-                if (diffPixels(before, after, BODY_FROM, BODY_TO) > 0) {
-                    pf.add("본문 픽셀 변경");
+                // 본문에는 대형 워터마크가 의도적으로 찍힌다 — '희미하게'가
+                // 요구라 강한 픽셀 변경이 없는지 검증한다
+                if (strongDiffPixels(before, after, BODY_FROM, BODY_TO,
+                        STRONG_DIFF_THRESHOLD) > 0) {
+                    pf.add("본문 강한 픽셀 변경");
                 }
             }
         } catch (IOException | RuntimeException e) {
@@ -141,6 +145,25 @@ public class PdfQualityVerifier {
         stripper.setStartPage(pageIndex + 1);
         stripper.setEndPage(pageIndex + 1);
         return stripper.getText(doc);
+    }
+
+    /** 채널 평균 diff가 threshold 이상으로 바뀐 픽셀 수 — 희미한 워터마크는 0 */
+    private static int strongDiffPixels(BufferedImage a, BufferedImage b,
+            double yFrom, double yTo, int threshold) {
+        int diff = 0;
+        for (int y = (int) (a.getHeight() * yFrom); y < (int) (a.getHeight() * yTo); y++) {
+            for (int x = 0; x < a.getWidth(); x++) {
+                int ca = a.getRGB(x, y);
+                int cb = b.getRGB(x, y);
+                int lum = (Math.abs((ca >> 16 & 0xff) - (cb >> 16 & 0xff))
+                        + Math.abs((ca >> 8 & 0xff) - (cb >> 8 & 0xff))
+                        + Math.abs((ca & 0xff) - (cb & 0xff))) / 3;
+                if (lum >= threshold) {
+                    diff++;
+                }
+            }
+        }
+        return diff;
     }
 
     private static int diffPixels(BufferedImage a, BufferedImage b,

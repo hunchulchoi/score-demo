@@ -41,6 +41,14 @@ public class WatermarkService {
     private static final float FONT_SIZE = 7.5f;
     private static final float FOOTER_Y = 14f;
     private static final float MARGIN_X = 16f;
+    // 중앙 워터마크: 큰 글씨·대각선·희미하게 (요구: 가독성보다 추적 표시)
+    private static final float CENTER_SIZE = 42f;
+    private static final float CENTER_ALPHA = 0.12f;
+    private static final double CENTER_ANGLE = Math.toRadians(45);
+    // QR: 우하단 — 스캔 대비로 진하게
+    private static final float QR_SIZE = 44f;
+    private static final float QR_MARGIN = 12f;
+    private static final float QR_ALPHA = 0.85f;
 
     private final PdfInputGuard inputGuard;
 
@@ -76,9 +84,20 @@ public class WatermarkService {
             var alpha = new PDExtendedGraphicsState();
             alpha.setNonStrokingAlphaConstant(0.35f);
             alpha.setStrokingAlphaConstant(0.35f);
+            // 중앙 희미 워터마크 + 우하단 QR용 상태·리소스
+            var faint = new PDExtendedGraphicsState();
+            faint.setNonStrokingAlphaConstant(CENTER_ALPHA);
+            faint.setStrokingAlphaConstant(CENTER_ALPHA);
+            var qrAlpha = new PDExtendedGraphicsState();
+            qrAlpha.setNonStrokingAlphaConstant(QR_ALPHA);
+            qrAlpha.setStrokingAlphaConstant(QR_ALPHA);
+            var qrImage = makeQr(doc, "SCOREPDF:" + traceId);
+            float centerWidth = font.getStringWidth(traceId) / 1000f * CENTER_SIZE;
 
             for (PDPage page : doc.getPages()) {
                 stamp(doc, page, font, alpha, line, textWidth, anchor);
+                stampCenter(doc, page, font, faint, traceId, centerWidth);
+                stampQr(doc, page, qrAlpha, qrImage);
             }
             var out = new ByteArrayOutputStream();
             doc.save(out);
@@ -106,17 +125,7 @@ public class WatermarkService {
 
         try (PDPageContentStream cs = new PDPageContentStream(
                 doc, page, AppendMode.APPEND, true, true)) {
-            // 시각 좌표계로 변환: 시각 원점(좌하단)이 사용자 공간의 어느 점인지
-            // 회전별로 맞추고, 시각 +x가 사용자 공간의 어느 축인지 회전시킨다
-            switch (rotation) {
-                case 90 -> cs.transform(
-                        Matrix.getRotateInstance(Math.toRadians(90), llx + w, lly));
-                case 180 -> cs.transform(
-                        Matrix.getRotateInstance(Math.toRadians(180), llx + w, lly + h));
-                case 270 -> cs.transform(
-                        Matrix.getRotateInstance(Math.toRadians(270), llx, lly + h));
-                default -> cs.transform(Matrix.getTranslateInstance(llx, lly));
-            }
+            toVisualSpace(cs, llx, lly, w, h, rotation);
             cs.setGraphicsStateParameters(alpha);
             cs.setNonStrokingColor(0.25f, 0.25f, 0.25f);
             cs.beginText();
@@ -124,6 +133,92 @@ public class WatermarkService {
             cs.newLineAtOffset(x, FOOTER_Y);
             cs.showText(line);
             cs.endText();
+        }
+    }
+
+    /** 페이지 중앙에 대각선·희미한 대형 워터마크(traceId)를 놓는다. */
+    private void stampCenter(PDDocument doc, PDPage page, PDFont font,
+            PDExtendedGraphicsState faint, String traceId, float textWidth)
+            throws IOException {
+        PDRectangle box = page.getCropBox();
+        int rotation = page.getRotation();
+        boolean swapped = rotation == 90 || rotation == 270;
+        float visualW = swapped ? box.getHeight() : box.getWidth();
+        float visualH = swapped ? box.getWidth() : box.getHeight();
+
+        try (PDPageContentStream cs = new PDPageContentStream(
+                doc, page, AppendMode.APPEND, true, true)) {
+            toVisualSpace(cs, box.getLowerLeftX(), box.getLowerLeftY(),
+                    box.getWidth(), box.getHeight(), rotation);
+            cs.setGraphicsStateParameters(faint);
+            cs.setNonStrokingColor(0.2f, 0.2f, 0.2f);
+            // 페이지 중심에서 45° 회전 — 회전한 좌표계의 원점이 중심이라
+            // 텍스트는 폭의 절반만큼 왼쪽·베이스라인 소폭 아래에 놓는다
+            cs.transform(Matrix.getRotateInstance(CENTER_ANGLE,
+                    visualW / 2f, visualH / 2f));
+            cs.beginText();
+            cs.setFont(font, CENTER_SIZE);
+            cs.newLineAtOffset(-textWidth / 2f, -CENTER_SIZE * 0.18f);
+            cs.showText(traceId);
+            cs.endText();
+        }
+    }
+
+    /** 우하단에 traceId를 담은 QR을 놓는다. */
+    private void stampQr(PDDocument doc, PDPage page,
+            PDExtendedGraphicsState alpha,
+            org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject qr)
+            throws IOException {
+        PDRectangle box = page.getCropBox();
+        int rotation = page.getRotation();
+        boolean swapped = rotation == 90 || rotation == 270;
+        float visualW = swapped ? box.getHeight() : box.getWidth();
+
+        try (PDPageContentStream cs = new PDPageContentStream(
+                doc, page, AppendMode.APPEND, true, true)) {
+            toVisualSpace(cs, box.getLowerLeftX(), box.getLowerLeftY(),
+                    box.getWidth(), box.getHeight(), rotation);
+            cs.setGraphicsStateParameters(alpha);
+            cs.drawImage(qr, visualW - QR_MARGIN - QR_SIZE, QR_MARGIN,
+                    QR_SIZE, QR_SIZE);
+        }
+    }
+
+    /** 시각 좌표계로 변환: 시각 원점(좌하단)이 사용자 공간의 어느 점인지
+     * 회전별로 맞추고, 시각 +x가 사용자 공간의 어느 축인지 회전시킨다. */
+    private static void toVisualSpace(PDPageContentStream cs, float llx,
+            float lly, float w, float h, int rotation) throws IOException {
+        switch (rotation) {
+            case 90 -> cs.transform(
+                    Matrix.getRotateInstance(Math.toRadians(90), llx + w, lly));
+            case 180 -> cs.transform(
+                    Matrix.getRotateInstance(Math.toRadians(180), llx + w, lly + h));
+            case 270 -> cs.transform(
+                    Matrix.getRotateInstance(Math.toRadians(270), llx, lly + h));
+            default -> cs.transform(Matrix.getTranslateInstance(llx, lly));
+        }
+    }
+
+    /** zxing으로 QR 비트맵을 만들어 PDF 이미지로 변환한다.
+     * 페이로드는 불투명 식별자만 넣는다(구매자 정보·URL 없음). */
+    private static org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject makeQr(
+            PDDocument doc, String payload) throws IOException {
+        try {
+            var matrix = new com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(payload, com.google.zxing.BarcodeFormat.QR_CODE,
+                            128, 128);
+            var img = new java.awt.image.BufferedImage(matrix.getWidth(),
+                    matrix.getHeight(), java.awt.image.BufferedImage.TYPE_BYTE_GRAY);
+            for (int y = 0; y < matrix.getHeight(); y++) {
+                for (int x = 0; x < matrix.getWidth(); x++) {
+                    img.setRGB(x, y, matrix.get(x, y)
+                            ? 0xFF000000 : 0xFFFFFFFF);
+                }
+            }
+            return org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory
+                    .createFromImage(doc, img);
+        } catch (com.google.zxing.WriterException e) {
+            throw new IOException("QR 생성 실패", e);
         }
     }
 }

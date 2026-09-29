@@ -101,15 +101,55 @@ class WatermarkServiceTest {
     }
 
     private static int minLuminance(BufferedImage img, double yFrom, double yTo) {
+        return minLuminance(img, 0, 1, yFrom, yTo);
+    }
+
+    private static int minLuminance(BufferedImage img, double xFrom, double xTo,
+            double yFrom, double yTo) {
         int min = 255;
         for (int y = (int) (img.getHeight() * yFrom); y < (int) (img.getHeight() * yTo); y++) {
-            for (int x = 0; x < img.getWidth(); x++) {
+            for (int x = (int) (img.getWidth() * xFrom); x < (int) (img.getWidth() * xTo); x++) {
                 int rgb = img.getRGB(x, y);
                 int lum = ((rgb >> 16 & 0xff) + (rgb >> 8 & 0xff) + (rgb & 0xff)) / 3;
                 min = Math.min(min, lum);
             }
         }
         return min;
+    }
+
+    /** 채널 평균 diff가 threshold 이상으로 바뀐 픽셀 수 — 희미한 워터마크는 0 */
+    private static int strongDiffPixels(BufferedImage a, BufferedImage b,
+            double xFrom, double xTo, double yFrom, double yTo, int threshold) {
+        int diff = 0;
+        for (int y = (int) (a.getHeight() * yFrom); y < (int) (a.getHeight() * yTo); y++) {
+            for (int x = (int) (a.getWidth() * xFrom); x < (int) (a.getWidth() * xTo); x++) {
+                int ca = a.getRGB(x, y);
+                int cb = b.getRGB(x, y);
+                int lum = (Math.abs((ca >> 16 & 0xff) - (cb >> 16 & 0xff))
+                        + Math.abs((ca >> 8 & 0xff) - (cb >> 8 & 0xff))
+                        + Math.abs((ca & 0xff) - (cb & 0xff))) / 3;
+                if (lum >= threshold) {
+                    diff++;
+                }
+            }
+        }
+        return diff;
+    }
+
+    /** 휘도가 [lo,hi] 범위인 픽셀 수 — 반투명(회색) 텍스트 존재 증명용 */
+    private static int countLuminanceIn(BufferedImage img, double yFrom,
+            double yTo, int lo, int hi) {
+        int count = 0;
+        for (int y = (int) (img.getHeight() * yFrom); y < (int) (img.getHeight() * yTo); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int rgb = img.getRGB(x, y);
+                int lum = ((rgb >> 16 & 0xff) + (rgb >> 8 & 0xff) + (rgb & 0xff)) / 3;
+                if (lum >= lo && lum <= hi) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     @ParameterizedTest(name = "{0}")
@@ -158,13 +198,19 @@ class WatermarkServiceTest {
                 assertThat(diffPixels(before, after, 0, 1, 0.94, 1.0))
                         .as("%s p%d 푸터 워터마크", entry.file(), i + 1)
                         .isGreaterThan(50);
-                // 반투명 검증: 워터마크 스트립(하단 3%)의 가장 어두운 픽셀이 불투명 잉크가 아니어야 함
-                assertThat(minLuminance(after, 0.97, 1.0))
+                // 반투명 검증: 푸터 스트립(하단 3%)에 반투명 회색 텍스트 픽셀이
+                // 충분히 있어야 한다 — 우하단 QR의 진한 픽셀은 의도라 제외 없이
+                // '회색 픽셀 존재'로 검증한다
+                assertThat(countLuminanceIn(after, 0.97, 1.0, 80, 245))
                         .as("%s p%d 반투명", entry.file(), i + 1)
-                        .isBetween(80, 245);
-                // 악보 본문(중간 40~80%)은 한 픽셀도 달라지면 안 된다
+                        .isGreaterThan(30);
+                // 본문(중간 40~80%)에는 대형 워터마크가 찍히지만 '희미하게'라
+                // 강한 픽셀 변화는 없어야 한다 — 음표 가독성 유지
                 assertThat(diffPixels(before, after, 0, 1, 0.40, 0.80))
-                        .as("%s p%d 본문 불변", entry.file(), i + 1)
+                        .as("%s p%d 중앙 워터마크 존재", entry.file(), i + 1)
+                        .isGreaterThan(50);
+                assertThat(strongDiffPixels(before, after, 0, 1, 0.40, 0.80, 60))
+                        .as("%s p%d 본문 훼손 없음", entry.file(), i + 1)
                         .isZero();
             }
         }
@@ -194,7 +240,9 @@ class WatermarkServiceTest {
             BufferedImage before = new PDFRenderer(o).renderImageWithDPI(0, 72);
             BufferedImage after = new PDFRenderer(s).renderImageWithDPI(0, 72);
             assertThat(diffPixels(before, after, 0, 1, 0.94, 1.0)).isGreaterThan(50);
-            assertThat(diffPixels(before, after, 0, 1, 0.40, 0.80)).isZero();
+            // 중앙 워터마크는 희미하게만 존재
+            assertThat(strongDiffPixels(before, after, 0, 1, 0.40, 0.80, 60))
+                    .isZero();
             assertThat(pageText(s, 0)).contains(TRACE);
         }
     }
@@ -209,7 +257,9 @@ class WatermarkServiceTest {
             BufferedImage before = new PDFRenderer(o).renderImageWithDPI(0, 72);
             BufferedImage after = new PDFRenderer(s).renderImageWithDPI(0, 72);
             assertThat(diffPixels(before, after, 0, 1, 0.94, 1.0)).isGreaterThan(50);
-            assertThat(diffPixels(before, after, 0, 1, 0.40, 0.80)).isZero();
+            // 중앙 워터마크는 희미하게만 존재
+            assertThat(strongDiffPixels(before, after, 0, 1, 0.40, 0.80, 60))
+                    .isZero();
             assertThat(pageText(s, 0)).contains(TRACE);
         }
     }
@@ -228,6 +278,29 @@ class WatermarkServiceTest {
             assertThat(pageText(a, 0)).contains("TRC-AAAA-0001").doesNotContain("TRC-BBBB");
             assertThat(pageText(b, 0)).contains("TRC-BBBB-0002").doesNotContain("TRC-AAAA");
             assertThat(pageText(a2, 0)).contains("TRC-AAAA-0001");
+        }
+    }
+
+    @Test
+    void stampsQrImageAndFaintCenterOnEveryPage() throws IOException {
+        byte[] stamped = service.apply(read("etude-single.pdf"), TRACE,
+                PURCHASED);
+
+        try (PDDocument doc = Loader.loadPDF(stamped)) {
+            var page = doc.getPage(0);
+            // 우하단 QR은 페이지당 이미지 리소스로 남는다
+            long images = java.util.stream.StreamSupport.stream(
+                            page.getResources().getXObjectNames().spliterator(),
+                            false)
+                    .filter(name -> page.getResources().isImageXObject(name))
+                    .count();
+            assertThat(images).isGreaterThanOrEqualTo(1);
+            // 중앙 대형 워터마크: 회전 텍스트는 추출 시 조각나므로 공백을
+            // 제거하고 traceId가 푸터 외에도 등장하는지 확인한다
+            String squashed = pageText(doc, 0).replaceAll("\\s+", "");
+            int first = squashed.indexOf(TRACE);
+            assertThat(squashed.indexOf(TRACE, first + TRACE.length()))
+                    .as("중앙 워터마크 traceId").isGreaterThan(first);
         }
     }
 
