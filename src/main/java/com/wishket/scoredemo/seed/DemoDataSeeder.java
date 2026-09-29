@@ -31,10 +31,11 @@ public class DemoDataSeeder {
     public void run() {
         seedOrder("buyer-a", "prod-score-001", "prod-score-002");
         seedOrder("buyer-b", "prod-score-003");
-        // UI에서 거부 사유 재현용 데모 상태 — 멱등
-        seedDeniedState("buyer-a", "refunded", "revoked", null, 5, 1,
-                "prod-score-004");
-        seedDeniedState("buyer-a", "paid", "active",
+        // UI에서 거부 사유 재현용 데모 상태 — 멱등. 이력 시드는 각 주문의
+        // itemId에 직접 연결해 같은 상품의 다른 주문에 붙지 않게 한다
+        Long refunded = seedDeniedState("buyer-a", "refunded", "revoked",
+                null, 5, 1, "prod-score-004");
+        Long expired = seedDeniedState("buyer-a", "paid", "active",
                 java.sql.Timestamp.from(java.time.Instant.now()
                         .minus(java.time.Duration.ofDays(1))),
                 5, 1, "prod-score-005"); // 만료 경과 — ENTITLEMENT_EXPIRED
@@ -42,15 +43,15 @@ public class DemoDataSeeder {
                 java.sql.Timestamp.from(java.time.Instant.now()
                         .minus(java.time.Duration.ofDays(7))),
                 5, 0, "prod-score-003");
-        seedDeniedState("buyer-a", "paid", "active",
+        Long expiredLate = seedDeniedState("buyer-a", "paid", "active",
                 java.sql.Timestamp.from(java.time.Instant.now()
                         .minus(java.time.Duration.ofDays(30))),
                 5, 0, "prod-score-007");
-        seedDeniedState("buyer-a", "paid", "exhausted", null, 2, 2,
-                "prod-score-006");
+        Long exhausted = seedDeniedState("buyer-a", "paid", "exhausted",
+                null, 2, 2, "prod-score-006");
         // M3-3: 운영자 화면에서 사유별 시도 이력·사본 실패 이력을 바로
         // 보여주기 위한 감사 시드 — 모두 멱등
-        seedAttemptHistory();
+        seedAttemptHistory(refunded, expired, exhausted, expiredLate);
     }
 
     private record AttemptSpec(String decision, String reason) {}
@@ -62,35 +63,35 @@ public class DemoDataSeeder {
      * NOT_FOUND는 존재 은닉 경로라 entitlement 없이 기록되지 않는다 —
      * DB 감사에 남길 수 없는 게 설계이며 로그로만 확인된다.
      */
-    private void seedAttemptHistory() {
+    private void seedAttemptHistory(Long refundedItem, Long expiredItem,
+                                    Long exhaustedItem, Long lateItem) {
         // 환불 주문: 결제~다운로드 1회 → 환불 → 재시도는 ORDER_NOT_PAID 거부
-        seedAttempts("prod-score-004",
+        seedAttempts(refundedItem,
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("denied", "ORDER_NOT_PAID"));
         // 만료 권한: 유효기간 내 1회 다운로드 → 만료 후 재시도는 거부
-        seedAttempts("prod-score-005",
+        seedAttempts(expiredItem,
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("denied", "ENTITLEMENT_EXPIRED"));
         // 소진 권한: 2/2 사용(=download_count) → 추가 요청은 거부
-        seedAttempts("prod-score-006",
+        seedAttempts(exhaustedItem,
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("allowed", null),
                 new AttemptSpec("denied", "ENTITLEMENT_EXHAUSTED"));
         // 사본 생성 실패 이력: M3-1의 stage/code 규약을 그대로 사용
-        seedCopyAttempt("prod-score-006", "upload", "S3_ERROR", true,
+        seedCopyAttempt(exhaustedItem, "upload", "S3_ERROR", true,
                 "합성 재시도 가능 실패 — 이후 재시도로 성공한 이력 시연용");
-        seedCopyAttempt("prod-score-007", "render", "PDF_REJECTED", false,
+        seedCopyAttempt(lateItem, "render", "PDF_REJECTED", false,
                 "합성 입력 거부 — 재시도 불가 실패 시연용");
     }
 
-    private void seedAttempts(String productId, AttemptSpec... specs) {
+    private void seedAttempts(Long itemId, AttemptSpec... specs) {
+        if (itemId == null) {
+            return;
+        }
         Long entId = jdbc.query(
-                        "SELECT e.id FROM entitlement e "
-                                + "JOIN order_item i ON i.id = e.order_item_id "
-                                + "JOIN orders o ON o.id = i.order_id "
-                                + "WHERE o.buyer_id = 'buyer-a' "
-                                + "AND i.product_id = ? ORDER BY e.id LIMIT 1",
-                        (rs, n) -> rs.getLong(1), productId)
+                        "SELECT id FROM entitlement WHERE order_item_id = ?",
+                        (rs, n) -> rs.getLong(1), itemId)
                 .stream().findFirst().orElse(null);
         if (entId == null) {
             return;
@@ -117,15 +118,8 @@ public class DemoDataSeeder {
         });
     }
 
-    private void seedCopyAttempt(String productId, String stage, String code,
+    private void seedCopyAttempt(Long itemId, String stage, String code,
                                  boolean retryable, String detail) {
-        Long itemId = jdbc.query(
-                        "SELECT i.id FROM order_item i JOIN orders o "
-                                + "ON o.id = i.order_id "
-                                + "WHERE o.buyer_id = 'buyer-a' "
-                                + "AND i.product_id = ? ORDER BY i.id LIMIT 1",
-                        (rs, n) -> rs.getLong(1), productId)
-                .stream().findFirst().orElse(null);
         if (itemId == null) {
             return;
         }
@@ -141,24 +135,28 @@ public class DemoDataSeeder {
         }
     }
 
-    /** 특정 거부 상태의 데모 주문을 하나 심는다 — 같은 조합이 있으면 건너뜀 */
-    private void seedDeniedState(String buyerId, String orderStatus,
+    /** 특정 거부 상태의 데모 주문을 하나 심는다 — 같은 조합이 있으면 건너뜀.
+     *  반환: 해당 상태 주문의 order_item id(존재해도 조회해서 돌려줌). */
+    private Long seedDeniedState(String buyerId, String orderStatus,
                                  String entStatus, java.sql.Timestamp expiresAt,
                                  int maxDownloads, int downloadCount,
                                  String productId) {
-        Integer exists = jdbc.queryForObject(
-                "SELECT count(*) FROM orders o "
-                        + "JOIN order_item oi ON oi.order_id = o.id "
-                        + "WHERE o.buyer_id = ? AND o.status = ? "
-                        + "AND oi.product_id = ?",
-                Integer.class, buyerId, orderStatus, productId);
-        if (exists != null && exists > 0) {
-            return;
+        Long itemId = jdbc.query(
+                        "SELECT oi.id FROM orders o JOIN order_item oi "
+                                + "ON oi.order_id = o.id "
+                                + "WHERE o.buyer_id = ? AND o.status = ? "
+                                + "AND oi.product_id = ? "
+                                + "ORDER BY oi.id DESC LIMIT 1",
+                        (rs, n) -> rs.getLong(1),
+                        buyerId, orderStatus, productId)
+                .stream().findFirst().orElse(null);
+        if (itemId != null) {
+            return itemId;
         }
         Long orderId = jdbc.queryForObject(
                 "INSERT INTO orders(buyer_id, status) VALUES (?, ?) RETURNING id",
                 Long.class, buyerId, orderStatus);
-        Long itemId = jdbc.queryForObject(
+        itemId = jdbc.queryForObject(
                 "INSERT INTO order_item(order_id, product_id) VALUES (?, ?) "
                         + "RETURNING id", Long.class, orderId, productId);
         jdbc.update("INSERT INTO entitlement(order_item_id, status, expires_at, "
@@ -169,6 +167,7 @@ public class DemoDataSeeder {
                         System.currentTimeMillis()) : null);
         log.info("거부 시연 시드: {} order={} {} / entitlement {}", buyerId, orderId,
                 orderStatus, entStatus);
+        return itemId;
     }
 
     private void seedOrder(String buyerId, String... productIds) {
