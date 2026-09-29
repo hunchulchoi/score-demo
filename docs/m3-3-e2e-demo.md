@@ -75,3 +75,22 @@ A/B 사본의 ID가 다른지 검증한다. 자동 E2E는 `PDFTextStripper`로 �
 - 다운로드된 PDF 자체는 회수 불가 — 환불은 *이후 요청*만 차단한다(M2-4).
 - `ENTITLEMENT_EXHAUSTED`(status 전이)와 `DOWNLOAD_LIMIT_EXCEEDED`(카운트
   초과) 두 코드가 공존한다 — 스크립트는 둘 다 허용.
+
+## 시연용 시도 이력·사본 실패 시드 (2026-09-29 추가)
+
+운영자 화면이 켜지자마자 사유별 이력이 보이도록 `DemoDataSeeder`에
+`seedAttemptHistory()`를 추가했다(전부 멱등, `SEED_ENABLED=true`일 때):
+
+| 상태 주문 | 심어진 download_attempt |
+|---|---|
+| 환불 prod-score-004 (revoked) | allowed×1 + denied `ORDER_NOT_PAID` |
+| 만료 prod-score-005 | allowed×1 + denied `ENTITLEMENT_EXPIRED` |
+| 소진 prod-score-006 (2/2) | allowed×2 + denied `ENTITLEMENT_EXHAUSTED` |
+
+사본 실패 이력(`copy_attempt`): prod-score-006에 `upload/S3_ERROR`
+(retryable), prod-score-007에 `render/PDF_REJECTED`(non-retryable).
+
+**설계상 기록되지 않는 것**: `NOT_FOUND`(타인/없는 주문)는 존재 은닉
+경로라 entitlement FK 없이 download_attempt에 남길 수 없다 — 의도된
+동작이며 앱 로그로만 확인된다. `allowed`는 download_count와 합을
+맞춘다(소진 2/2 = allowed×2).

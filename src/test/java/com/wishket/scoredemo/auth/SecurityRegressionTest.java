@@ -298,6 +298,8 @@ class SecurityRegressionTest {
                 "feedback.itemId", "feedback.ok ? 'ok' : 'error'",
                 "encodeURIComponent(itemId)", "response.status",
                 "detailHead(order, true)",
+                // Intl 고정 형식 출력(YYYY-MM-DD / HH:mm:ss) — 마크업 불가
+                "KST_DATE.format(d)", "KST_TIME.format(d)",
                 "attempt.retryable ? '재시도 가능' : '재시도 불가'",
                 "badge(item.copy?.status)",
                 "entitlement ? `${esc(entitlement.remainingDownloads)",

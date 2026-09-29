@@ -34,6 +34,7 @@ class DemoDataSeederTest {
 
     @BeforeEach
     void clean() {
+        jdbc.update("DELETE FROM copy_attempt");
         jdbc.update("DELETE FROM download_attempt");
         jdbc.update("DELETE FROM watermarked_copy");
         jdbc.update("DELETE FROM entitlement");
@@ -76,6 +77,57 @@ class DemoDataSeederTest {
     }
 
     @Test
+    void seedsAttemptHistoryPerReason() {
+        new DemoDataSeeder(jdbc).run();
+
+        String at = "SELECT count(*) FROM download_attempt da "
+                + "JOIN entitlement e ON e.id = da.entitlement_id "
+                + "JOIN order_item i ON i.id = e.order_item_id "
+                + "JOIN orders o ON o.id = i.order_id "
+                + "WHERE o.buyer_id = 'buyer-a' AND i.product_id = ? AND ";
+        // 환불 주문: 이전 다운로드 1건(allowed) + 환불 후 재시도 ORDER_NOT_PAID
+        assertThat(jdbc.queryForObject(at
+                + "da.decision = 'allowed'", Integer.class,
+                "prod-score-004")).isEqualTo(1);
+        assertThat(jdbc.queryForObject(at
+                + "da.decision = 'denied' AND da.reason = 'ORDER_NOT_PAID'",
+                Integer.class, "prod-score-004")).isEqualTo(1);
+        // 만료 권한: 정상 다운로드 이력 + 만료 후 거부
+        assertThat(jdbc.queryForObject(at
+                + "da.decision = 'denied' AND da.reason = 'ENTITLEMENT_EXPIRED'",
+                Integer.class, "prod-score-005")).isEqualTo(1);
+        // 소진 권한: 2회 허용(=download_count) + 소진 거부
+        assertThat(jdbc.queryForObject(at
+                + "da.decision = 'allowed'", Integer.class,
+                "prod-score-006")).isEqualTo(2);
+        assertThat(jdbc.queryForObject(at
+                + "da.decision = 'denied' AND da.reason = 'ENTITLEMENT_EXHAUSTED'",
+                Integer.class, "prod-score-006")).isEqualTo(1);
+        // 구매자 화면 남은 횟수와 이력 일치: 소진은 2/2
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM entitlement e JOIN order_item i "
+                        + "ON i.id = e.order_item_id "
+                        + "WHERE i.product_id = 'prod-score-006' "
+                        + "AND e.download_count = 2 AND e.max_downloads = 2",
+                Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void seedsCopyAttemptFailures() {
+        new DemoDataSeeder(jdbc).run();
+
+        String at = "SELECT count(*) FROM copy_attempt ca "
+                + "JOIN order_item i ON i.id = ca.order_item_id "
+                + "WHERE i.product_id = ? AND ca.stage = ? AND ca.code = ? "
+                + "AND ca.retryable = ?";
+        // 재시도 가능 실패(S3)와 재시도 불가 실패(PDF 거부) 각 1건
+        assertThat(jdbc.queryForObject(at, Integer.class, "prod-score-006",
+                "upload", "S3_ERROR", true)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(at, Integer.class, "prod-score-007",
+                "render", "PDF_REJECTED", false)).isEqualTo(1);
+    }
+
+    @Test
     void seedingIsIdempotent() {
         var seeder = new DemoDataSeeder(jdbc);
         seeder.run();
@@ -83,10 +135,18 @@ class DemoDataSeederTest {
                 Integer.class);
         int ents = jdbc.queryForObject("SELECT count(*) FROM entitlement",
                 Integer.class);
+        int attempts = jdbc.queryForObject(
+                "SELECT count(*) FROM download_attempt", Integer.class);
+        int copyAttempts = jdbc.queryForObject(
+                "SELECT count(*) FROM copy_attempt", Integer.class);
         seeder.run();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM orders",
                 Integer.class)).isEqualTo(orders);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM entitlement",
                 Integer.class)).isEqualTo(ents);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM download_attempt",
+                Integer.class)).isEqualTo(attempts);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM copy_attempt",
+                Integer.class)).isEqualTo(copyAttempts);
     }
 }

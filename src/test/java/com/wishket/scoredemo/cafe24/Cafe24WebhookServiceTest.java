@@ -46,7 +46,8 @@ class Cafe24WebhookServiceTest {
     void setUp() {
         jdbc.update("DELETE FROM cafe24_webhook_event");
         service = new Cafe24WebhookService(jdbc, PROPS,
-                new tools.jackson.databind.ObjectMapper(), 60);
+                new tools.jackson.databind.ObjectMapper(), 60,
+                () -> 1_727_000_000_000L);
     }
 
     Map<String, Object> orderEvent(int eventNo, String eventCode,
@@ -165,7 +166,8 @@ class Cafe24WebhookServiceTest {
     @Test
     void rateLimitRejectsBurst() {
         service = new Cafe24WebhookService(jdbc, PROPS,
-                new tools.jackson.databind.ObjectMapper(), 2);
+                new tools.jackson.databind.ObjectMapper(), 2,
+                () -> 1_727_000_000_000L); // 고정 시각 — 분 경계 플레이크 방지
         service.process("whsec-123", orderEvent(90025, "paid_order", "A", "t1"), "9.9.9.9");
         service.process("whsec-123", orderEvent(90025, "paid_order", "B", "t2"), "9.9.9.9");
         assertThatThrownBy(() -> service.process("whsec-123",

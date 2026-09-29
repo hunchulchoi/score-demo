@@ -64,6 +64,7 @@ public class Cafe24WebhookService {
     private final Cafe24Properties props;
     private final tools.jackson.databind.ObjectMapper json;
     private final int rateLimitPerMinute;
+    private final java.util.function.LongSupplier nowMillis;
     /** IP → [윈도우 시작(분), 건수] 고정윈도 카운터. */
     private final ConcurrentHashMap<String, long[]> windows =
             new ConcurrentHashMap<>();
@@ -71,16 +72,19 @@ public class Cafe24WebhookService {
     @org.springframework.beans.factory.annotation.Autowired
     public Cafe24WebhookService(JdbcTemplate jdbc, Cafe24Properties props,
                                 tools.jackson.databind.ObjectMapper json) {
-        this(jdbc, props, json, DEFAULT_RATE_LIMIT_PER_MINUTE);
+        this(jdbc, props, json, DEFAULT_RATE_LIMIT_PER_MINUTE,
+                System::currentTimeMillis);
     }
 
     Cafe24WebhookService(JdbcTemplate jdbc, Cafe24Properties props,
                          tools.jackson.databind.ObjectMapper json,
-                         int rateLimitPerMinute) {
+                         int rateLimitPerMinute,
+                         java.util.function.LongSupplier nowMillis) {
         this.jdbc = jdbc;
         this.props = props;
         this.json = json;
         this.rateLimitPerMinute = rateLimitPerMinute;
+        this.nowMillis = nowMillis;
     }
 
     /**
@@ -220,7 +224,7 @@ public class Cafe24WebhookService {
     private void checkRateLimit(String remoteIp) {
         String key = remoteIp == null || remoteIp.isBlank()
                 ? "-" : remoteIp;
-        long minute = System.currentTimeMillis() / 60_000;
+        long minute = nowMillis.getAsLong() / 60_000;
         long[] w = windows.compute(key, (k, cur) -> {
             if (cur == null || cur[0] != minute) {
                 return new long[]{minute, 0};
