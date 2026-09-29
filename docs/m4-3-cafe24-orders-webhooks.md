@@ -77,3 +77,17 @@
 3. 테스트몰 쇼핑몰에서 무통장입금으로 테스트 주문(기존 상품 9/10번
    또는 재동기화한 DEMO 상품) → `GET /api/admin/cafe24/orders` 증빙
 4. 웹훅 테스트 발송 → `GET /api/admin/cafe24/webhooks` 수신 확인
+
+## 2026-09-29 개발자센터 UI·대체 조회 실측
+
+| 확인 항목 | 관찰 결과 | 판단 |
+|---|---|---|
+| 일반 앱 API 권한 | `SCOREPDF Cafe24 API Test`의 쇼핑몰 운영자 권한에 `mall.read_order`(읽기)가 저장돼 있음 | 주문 조회 scope 확보 |
+| 실시간 권한 설정 | App 관리 목록의 개발정보 화면 전체에서 별도 `실시간 정보제공 권한` 체크 섹션을 찾지 못함 | 현재 앱 UI에서 주문 실시간 권한 선택 불가; 계정/앱 유형 원인은 미확인 |
+| 일반 앱 WebHook 등록 | 앱 정보 저장, 설치 링크 재실행 후 OAuth 콜백에 연동 완료 표시, 화면 재조회. 이벤트 선택 목록은 앱 자체 이벤트(90077/90078/90079/90157/90158/90159)만 제공. 주문 90023/90025/90026/90029 없음 | 주문 WebHook URL 등록·TEST 발송 불가. 테스트몰/앱 UI에서 미제공으로 관찰했으나 플랫폼 전체 제한으로 단정하지 않음 |
+| Data Bridge | 공식 `웹훅 설정` 가이드는 `데이터브릿지 전환측정 이벤트 정보 수신` 경로를 안내. 샘플 목록은 VIEW_CONTENT, BASKET_ADD, INITIATE_ORDERFORM, CREATE_ORDER이며 CREATE_ORDER는 `mall.read_order` 사용. 현재 일반 앱 개발정보에는 해당 등록 섹션이 없고 결제상태·취소·환불(90025/90026/90029)의 대체 이벤트는 문서에서 확인되지 않음 | 주문 완료 전환측정과 주문 상태 웹훅은 별개. 현재 앱에서 대체 등록 불가 |
+| 주문 조회 폴링 | 운영자 세션에서 `GET /api/admin/cafe24/orders?start_date=2026-09-01&end_date=2026-09-29&limit=20` → HTTP 200, `count: 0`, `orders: []`. 날짜 없는 호출은 HTTP 400 | API 호출 경로와 빈 목록 응답 확인. 실제 주문/결제/환불 상태 변화는 주문 생성 후 별도 검증 필요 |
+
+따라서 이 테스트 환경의 주문 실시간 수신은 **미검증/현재 UI에서 등록 불가**로 남긴다. 웹훅 수신·상태 전이의 M2/M3 모의 검증을 실제 Cafe24 수신 증빙으로 바꾸어 적지 않는다. 실운영 설계에서는 주문 조회 폴링(상태 재확인, 지연·중복·재시도 및 환불 회수 정책 포함)을 대안으로 두되, 테스트몰에서 무통장입금 등 비실결제 주문을 생성한 뒤 `pending → paid → cancelled/refunded`의 실제 API 상태/응답을 따로 확보해야 한다. WebHook URL 시크릿은 문서/스크린샷에 기록하지 않는다.
+
+참고: [일반 앱 WebHook 안내](https://developers.cafe24.com/app/front/app/develop/webhook/manage), [Data Bridge 샘플 이벤트](https://developers.cafe24.com/app/front/cafe24bridge/setWebhook/sampleWebhook).
