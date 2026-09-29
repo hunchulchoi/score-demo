@@ -655,8 +655,7 @@ main {
   border:1px solid #e7e3d9;
   background:var(--surface);
   border-radius:12px;
-  padding:12px 16px;
-  min-height:64px;
+  padding:10px 14px;
   box-shadow:0 8px 24px rgba(43,43,46,.035);
   transition:border-color .28s ease,background .28s ease,transform .28s ease,box-shadow .28s ease
 }
