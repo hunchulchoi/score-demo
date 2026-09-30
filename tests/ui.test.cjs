@@ -192,7 +192,7 @@ test('demo login keeps connection errors distinct from changed passwords', async
   const { context, nodes } = ui();
   context.fetch = async () => { throw new Error('network offline'); };
   await vm.runInContext("loginDemo('buyer-a')", context);
-  assert.match(nodes.get('login-error').textContent, /연결에 실패/);
+  assert.match(nodes.get('login-error').textContent, /서버에 연결하지 못했습니다|연결에 실패/);
   assert.doesNotMatch(nodes.get('login-error').textContent, /비밀번호가 변경/);
 });
 
@@ -272,3 +272,85 @@ test('late buyer detail responses cannot replace a newer selection', async () =>
   await first;
   assert.match(nodes.get('order-detail').innerHTML, /ORDER \/ 2/);
 });
+
+test('UX0-1 common shell, tokens, and components follow DESIGN.md specifications', () => {
+  assert.match(css, /--paper:\s*#fafaf7/i);
+  assert.match(css, /--surface:\s*#ffffff/i);
+  assert.match(css, /--ink:\s*#2b2b2e/i);
+  assert.match(css, /--muted:\s*#626268/i);
+  assert.match(css, /--line:\s*#e4e3df/i);
+  assert.match(css, /--control-border:\s*#85858b/i);
+  assert.match(css, /--amber:\s*#f5a524/i);
+  assert.match(css, /--amber-soft:\s*#fff4df/i);
+  assert.match(css, /--success:\s*#236347/i);
+  assert.match(css, /--warning:\s*#805113/i);
+  assert.match(css, /--danger:\s*#a33a32/i);
+  assert.match(css, /--focus:\s*#805113/i);
+
+  assert.match(css, /min\(100% - [^,]+,\s*1200px\)/);
+  assert.match(css, /\.site-header\s*\{[^}]*(?:height|min-height):\s*64px/);
+  assert.match(css, /@media\s*\([^)]*max-width:[^)]+\)\s*\{[\s\S]*?\.site-header\s*\{[^}]*(?:height|min-height):\s*56px/);
+
+  assert.match(css, /min-height:\s*44px/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+  const cafe24Html = fs.readFileSync(path.join(root, 'cafe24.html'), 'utf8');
+  assert.match(html, /합성 데이터 데모 · 실제 결제와 출판사 파일을 사용하지 않습니다\./);
+  assert.match(cafe24Html, /합성 데이터 데모 · 실제 결제와 출판사 파일을 사용하지 않습니다\./);
+  assert.doesNotMatch(html, /DEMO ENVIRONMENT/);
+  assert.doesNotMatch(cafe24Html, /<style>/);
+});
+
+test('UX0-2 quick role start and manual login fallback conform to DESIGN.md', async () => {
+  // Title and role button descriptions
+  assert.match(html, /구매한 악보를 안전하게 받아보세요/);
+  assert.match(html, /내 주문과 다운로드/);
+  assert.match(html, /다른 구매자의 주문/);
+  assert.match(html, /사본과 시도 이력 조회/);
+
+  // Manual login inside details
+  assert.match(html, /<details[^>]+id="manual-login"/);
+  assert.match(html, /<summary[^>]*>[^<]*계정 직접 입력/);
+
+  // Test network error message and fallback open
+  const { context, nodes } = ui();
+  context.fetch = async () => { throw new Error('offline'); };
+  await vm.runInContext("loginDemo('buyer-a')", context);
+  assert.match(nodes.get('login-error').textContent, /서버에 연결하지 못했습니다\. 다시 시도해 주세요\./);
+
+  // Test credentials failure opens manual login
+  context.fetch = async () => ({ status: 401, ok: false });
+  await vm.runInContext("loginDemo('buyer-a')", context);
+  assert.equal(nodes.get('manual-login').open, true);
+  assert.equal(nodes.get('password').focused, true);
+});
+
+test('UX0-3 representative status and demo rejection inspection conform to DESIGN.md', () => {
+  const { context } = ui();
+  assert.equal(
+    vm.runInContext("representativeStatus({ status: 'pending' }, null, null).label", context),
+    '결제 확인 후 다운로드할 수 있습니다'
+  );
+  assert.equal(
+    vm.runInContext("representativeStatus({ status: 'refunded' }, null, null).label", context),
+    '환불 또는 취소된 주문입니다'
+  );
+  assert.equal(
+    vm.runInContext("representativeStatus({ status: 'paid' }, { status: 'revoked' }, null).label", context),
+    '다운로드 권한이 없습니다'
+  );
+  assert.equal(
+    vm.runInContext("representativeStatus({ status: 'paid' }, { status: 'active', expiresAt: '2020-01-01T00:00:00Z', remainingDownloads: 5 }, null).label", context),
+    '이용 기간이 만료되었습니다'
+  );
+  assert.equal(
+    vm.runInContext("representativeStatus({ status: 'paid' }, { status: 'active', expiresAt: '2099-01-01T00:00:00Z', remainingDownloads: 0 }, null).label", context),
+    '다운로드 가능 횟수를 모두 사용했습니다'
+  );
+  const readyNoCopy = vm.runInContext("representativeStatus({ status: 'paid' }, { status: 'active', expiresAt: '2099-01-01T00:00:00Z', remainingDownloads: 5 }, null)", context);
+  assert.equal(readyNoCopy.allowed, true);
+  assert.equal(readyNoCopy.label, '다운로드 가능');
+  assert.match(readyNoCopy.help, /첫 요청 시 구매자별 사본을 생성합니다/);
+});
+
+

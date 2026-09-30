@@ -40,6 +40,31 @@ function canDownload(order, entitlement) {
   return order.status === 'paid' && entitlementDisplayStatus(entitlement) === 'active' &&
     Number(entitlement.remainingDownloads) > 0;
 }
+function representativeStatus(order, entitlement, copyStatus) {
+  if (!order || order.status !== 'paid') {
+    if (['refunded', 'canceled', 'cancelled'].includes(String(order?.status).toLowerCase())) {
+      return { label: '환불 또는 취소된 주문입니다', tone: 'negative', allowed: false, help: '환불되거나 취소되어 이용할 수 없습니다.' };
+    }
+    return { label: '결제 확인 후 다운로드할 수 있습니다', tone: 'pending', allowed: false, help: '결제가 완료되면 다운로드 권한이 부여됩니다.' };
+  }
+  const entStatus = entitlementDisplayStatus(entitlement);
+  if (!entitlement || entStatus === 'revoked' || entStatus === 'inactive') {
+    return { label: '다운로드 권한이 없습니다', tone: 'negative', allowed: false, help: '다운로드 권한이 없거나 회수되었습니다.' };
+  }
+  if (entStatus === 'expired') {
+    return { label: '이용 기간이 만료되었습니다', tone: 'negative', allowed: false, help: '다운로드 가능한 기간이 지났습니다.' };
+  }
+  if (Number(entitlement.remainingDownloads) <= 0) {
+    return { label: '다운로드 가능 횟수를 모두 사용했습니다', tone: 'negative', allowed: false, help: '허용된 다운로드 횟수를 모두 소진했습니다.' };
+  }
+  if (copyStatus === 'failed') {
+    return { label: '사본 준비 실패', tone: 'negative', allowed: false, help: 'PDF를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.' };
+  }
+  if (!copyStatus) {
+    return { label: '다운로드 가능', tone: 'positive', allowed: true, help: '첫 요청 시 구매자별 사본을 생성합니다.' };
+  }
+  return { label: '다운로드 가능', tone: 'positive', allowed: true, help: 'PDF를 바로 다운로드할 수 있습니다.' };
+}
 const DECISION_LABEL = {
   ORDER_NOT_PAID: '결제가 완료되지 않았거나 주문이 취소되었습니다.', ENTITLEMENT_MISSING: '다운로드 권한이 없습니다.',
   ENTITLEMENT_REVOKED: '환불로 권한이 회수되었습니다.', ENTITLEMENT_EXPIRED: '다운로드 기간이 만료되었습니다.',
@@ -163,7 +188,7 @@ async function signIn(username, password, button) {
     }
     await boot();
     return { ok: true };
-  } catch (_) { $('login-error').textContent = '연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'; return { ok: false, reason: 'network' }; }
+  } catch (_) { $('login-error').textContent = '서버에 연결하지 못했습니다. 다시 시도해 주세요.'; return { ok: false, reason: 'network' }; }
   finally {
     loginInFlight = false;
     demoButtons.forEach((item) => { item.disabled = false; });
@@ -179,6 +204,8 @@ async function loginDemo(username, button) {
   $('username').value = username;
   const result = await signIn(username, password, button);
   if (!result.ok && result.reason === 'credentials') {
+    const manual = $('manual-login');
+    if (manual) manual.open = true;
     $('password').value = '';
     $('password').focus();
     $('login-error').textContent = '자동 로그인에 실패했습니다. 데모 비밀번호가 변경됐다면 직접 입력해 주세요.';
@@ -240,14 +267,18 @@ async function loadBuyerOrder(orderId, feedback) {
     const order = result.body;
     box.innerHTML = `<div class="detail-panel">${detailHead(order)}${order.items.map((item) => {
       const entitlement = item.entitlement;
-      const allowed = canDownload(order, entitlement);
+      const rep = representativeStatus(order, entitlement, item.copyStatus);
       const remaining = entitlement ? `${entitlement.remainingDownloads} / ${entitlement.maxDownloads}회` : '권한 없음';
-      return `<article class="item-card"><div class="item-top"><div><p class="item-type">DIGITAL SCORE · ITEM ${esc(item.id)} · ${esc(item.productId)}</p><h4>${esc(scoreName(item.productId))}</h4></div>${badge(item.copyStatus)}</div>
+      const actionHtml = rep.allowed
+        ? `<button type="button" class="download-button" data-iid="${esc(item.id)}">PDF 다운로드 ↗</button><p class="status-help">${esc(rep.help)}</p>`
+        : `<p class="status-blocked-reason">${esc(rep.label)}</p><details class="rejection-inspection"><summary>데모 검증</summary><p class="rejection-help">이 요청은 서버에서 거부됩니다. 거부 시도 이력에 남을 수 있습니다.</p><button type="button" class="download-button secondary" data-iid="${esc(item.id)}">거부 결과 확인 ↗</button></details>`;
+      return `<article class="item-card"><div class="item-top"><div><p class="item-type">악보 #${esc(item.id)} · ${esc(item.productId)}</p><h4>${esc(scoreName(item.productId))}</h4></div><span class="status-badge ${esc(rep.tone)}">${esc(rep.label)}</span></div>
         <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 상태</dt><dd>${esc(statusLabel(item.copyStatus))}</dd></div></dl>
-        <div class="item-actions"><button type="button" class="download-button ${allowed ? '' : 'secondary'}" data-iid="${esc(item.id)}">${allowed ? 'PDF 다운로드 ↗' : '거부 결과 확인 ↗'}</button>
-        <span class="dl-result" id="dl-${esc(item.id)}" role="status"></span></div>
-        ${allowed ? '' : '<p class="notice">다운로드는 제한됩니다. 버튼을 누르면 서버의 거부 사유를 확인할 수 있습니다.</p>'}</article>`;
+        <div class="item-actions">
+          ${actionHtml}
+          <span class="dl-result" id="dl-${esc(item.id)}" role="status"></span>
+        </div></article>`;
     }).join('')}</div>`;
     box.querySelectorAll('[data-iid]').forEach((button) => button.addEventListener('click', () => download(orderId, button.dataset.iid)));
     if (feedback) {
@@ -260,7 +291,7 @@ async function download(orderId, itemId) {
   const slot = $(`dl-${itemId}`);
   const button = $('order-detail').querySelector(`[data-iid="${itemId}"]`);
   button.disabled = true;
-  button.textContent = '다운로드 중…';
+  button.textContent = 'PDF 준비 중…';
   slot.textContent = 'PDF를 준비하고 있습니다.';
   try {
     const response = await api(`/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/download`);
@@ -277,7 +308,7 @@ async function download(orderId, itemId) {
     link.download = `score-${itemId}.pdf`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-    if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message: '다운로드를 시작했습니다. 남은 횟수가 갱신되었습니다.', ok: true });
+    if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message: 'PDF 저장을 시작했습니다. 남은 횟수를 갱신했습니다.', ok: true });
   } catch (_) {
     slot.textContent = '연결에 실패했습니다. 다시 시도해 주세요.';
     slot.className = 'dl-result error';

@@ -13,19 +13,55 @@
   <div class="app-shell">
     <header class="site-header">
       <a class="brand" href="/" aria-label="SCOREPDF 홈"><img src="/logo.svg" alt="SCOREPDF" width="280" height="64"></a>
-      <div class="header-right"><span class="environment-pill"><span class="live-dot"></span>DEMO ENVIRONMENT</span><div id="whoami" class="account"></div></div>
+      <div class="header-right"><div id="whoami" class="account"></div></div>
     </header>
 
-    <div class="demo-note" role="note"><span class="demo-note-label">DEMO</span><span>이 화면의 주문과 악보는 모두 <strong>합성 데이터</strong>입니다. 실제 결제나 출판사 파일은 사용하지 않습니다.</span></div>
+    <div class="demo-note" role="note"><span class="demo-note-label">DEMO</span><span>합성 데이터 데모 · 실제 결제와 출판사 파일을 사용하지 않습니다.</span></div>
 
     <main>
       <section id="login-view" class="login-layout" aria-labelledby="login-title">
-        <div class="login-intro">
-          <p class="eyebrow"><span class="eyebrow-line"></span> 악보 전달 기술 검증</p>
-          <h1 id="login-title">악보 구매 뒤에도<br><em>전달은 계속됩니다.</em></h1>
-          <p class="intro-copy">주문 확인, 구매자별 사본 생성, 다운로드 권한 판정까지. 한 건의 악보가 전달되는 과정을 직접 확인하세요.</p>
-          <div class="process-strip" aria-label="데모 흐름"><span><b>01</b> 주문 확인</span><i></i><span><b>02</b> 사본 생성</span><i></i><span><b>03</b> 안전한 다운로드</span></div>
+        <div class="login-card">
+          <div class="login-head">
+            <h1 id="login-title">구매한 악보를 안전하게 받아보세요</h1>
+            <p class="login-sub">데모 계정으로 주문 확인, 구매자별 사본 생성, 다운로드 권한 판정 흐름을 직접 확인하세요.</p>
+          </div>
+
+          <div class="demo-accounts">
+            <div id="demo-login-actions" class="demo-login-actions" aria-label="데모 계정 선택">
+              <button type="button" class="role-btn primary" data-demo-user="buyer-a">
+                <strong class="role-title">구매자 A</strong>
+                <span class="role-desc">내 주문과 다운로드</span>
+              </button>
+              <button type="button" class="role-btn" data-demo-user="buyer-b">
+                <strong class="role-title">구매자 B</strong>
+                <span class="role-desc">다른 구매자의 주문</span>
+              </button>
+              <button type="button" class="role-btn" data-demo-user="operator">
+                <strong class="role-title">운영자</strong>
+                <span class="role-desc">사본과 시도 이력 조회</span>
+              </button>
+            </div>
+            <p class="demo-help"><small>구매자와 운영자는 바로 로그인 · 비밀번호가 변경됐다면 직접 입력하세요.</small></p>
+          </div>
+
+          <p id="login-error" class="form-error" role="alert"></p>
+
+          <details id="manual-login" class="manual-login-section">
+            <summary class="manual-login-summary">계정 직접 입력</summary>
+            <form id="login-form" class="manual-form">
+              <label for="username">계정</label><input id="username" name="username" autocomplete="username" placeholder="계정 이름" required>
+              <label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" placeholder="비밀번호" required>
+              <button class="primary-button" type="submit">로그인 <span aria-hidden="true">↗</span></button>
+            </form>
+          </details>
+
+          <div class="login-links">
+            <a class="demo-overview-link" href="/cafe24.html">로그인 없이 Cafe24 관리자 데모 보기 <span aria-hidden="true">↗</span></a>
+          </div>
+
           <div class="score-stage" aria-hidden="true">
+            <div class="stage-caption-pill">설명용 예시</div>
+            <div class="process-strip" aria-label="데모 흐름"><span><b>01</b> 주문 확인</span><i></i><span><b>02</b> 사본 생성</span><i></i><span><b>03</b> 안전한 다운로드</span></div>
             <div class="score-sheet">
               <div class="sheet-header"><span>SCOREPDF · DIGITAL COPY</span><span>01 / 03</span></div>
               <div class="sheet-title">구매자별 악보 사본</div>
@@ -41,38 +77,17 @@
             <span class="stage-caption">합성 데이터로 재현한 검증 과정</span>
           </div>
         </div>
-        <div class="login-panel">
-          <div class="panel-top"><span class="panel-symbol" aria-hidden="true">01</span><span>데모 접속</span></div>
-          <h2>데모 계정으로<br>직접 확인하세요.</h2>
-          <p class="panel-copy">역할에 따라 주문과 운영 이력을 확인할 수 있습니다.</p>
-          <form id="login-form">
-            <label for="username">계정</label><input id="username" name="username" autocomplete="username" placeholder="계정 이름" required>
-            <label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" placeholder="비밀번호" required>
-            <button class="primary-button" type="submit">로그인 <span aria-hidden="true">↗</span></button>
-          </form>
-          <p id="login-error" class="form-error" role="alert"></p>
-          <div class="demo-accounts">
-            <span>데모 계정 선택</span>
-            <div id="demo-login-actions" class="demo-login-actions" aria-label="데모 계정 선택">
-              <button type="button" data-demo-user="buyer-a"><strong>구매자 A</strong><small>buyer-a</small></button>
-              <button type="button" data-demo-user="buyer-b"><strong>구매자 B</strong><small>buyer-b</small></button>
-              <button type="button" data-demo-user="operator"><strong>운영자</strong><small>operator</small></button>
-            </div>
-            <small>구매자와 운영자는 바로 로그인 · 비밀번호가 변경됐다면 직접 입력하세요.</small>
-          </div>
-          <a class="demo-overview-link" href="/cafe24.html">로그인 없이 Cafe24 관리자 데모 보기 <span aria-hidden="true">↗</span></a>
-        </div>
       </section>
 
       <section id="buyer-view" class="workspace" aria-labelledby="buyer-title" hidden>
-        <div class="workspace-heading"><div><p class="eyebrow"><span class="eyebrow-line"></span> BUYER WORKSPACE</p><h1 id="buyer-title">내 악보 주문</h1><p>주문 상태와 다운로드 가능한 사본을 확인하세요.</p></div><span class="heading-decor" aria-hidden="true">01 / 02</span></div>
-        <div class="workspace-grid"><div class="list-column"><div class="column-heading"><h2>주문 목록</h2><span id="buyer-count" class="count"></span></div><div id="orders" class="order-list" aria-live="polite"></div></div><div class="detail-column"><div class="column-heading"><h2>주문 상세</h2><span class="column-caption">SELECT AN ORDER</span></div><div id="order-detail" aria-live="polite"><div class="empty-detail"><span aria-hidden="true">♫</span><h3>주문을 선택해 주세요</h3><p>왼쪽 목록에서 주문을 고르면 악보와 다운로드 권한이 표시됩니다.</p></div></div></div></div>
+        <div class="workspace-heading"><div><h1 id="buyer-title">내 악보</h1><p>주문한 악보와 다운로드 가능 여부를 확인하세요.</p></div></div>
+        <div class="workspace-grid"><div class="list-column"><div class="column-heading"><h2>주문 목록</h2><span id="buyer-count" class="count"></span></div><div id="orders" class="order-list" aria-live="polite"></div></div><div class="detail-column"><div class="column-heading"><h2>주문 상세</h2><span class="column-caption">상세 내역</span></div><div id="order-detail" aria-live="polite"><div class="empty-detail"><span aria-hidden="true">♫</span><h3>주문을 선택해 주세요</h3><p>목록에서 주문을 고르면 악보와 다운로드 권한이 표시됩니다.</p></div></div></div></div>
       </section>
 
       <section id="admin-view" class="workspace" aria-labelledby="admin-title" hidden>
-        <div class="workspace-heading"><div><p class="eyebrow"><span class="eyebrow-line"></span> OPERATIONS WORKSPACE</p><h1 id="admin-title">주문 운영 현황</h1><p>주문별 사본 상태와 다운로드 시도 이력을 조회합니다.</p></div><span class="read-only">읽기 전용</span></div>
+        <div class="workspace-heading"><div><h1 id="admin-title">주문 운영</h1><p>주문별 사본 상태와 다운로드 시도 이력을 조회합니다.</p></div><span class="read-only">읽기 전용</span></div>
         <nav class="operator-nav" aria-label="운영자 메뉴"><a href="#admin-view" aria-current="page">주문 운영</a><a href="/cafe24.html">Cafe24 연동 현황 <span aria-hidden="true">↗</span></a></nav>
-        <div class="workspace-grid"><div class="list-column"><div class="column-heading"><h2>전체 주문</h2><span id="admin-count" class="count"></span></div><div id="admin-orders" class="order-list" aria-live="polite"></div></div><div class="detail-column"><div class="column-heading"><h2>주문 상세 · 시도 이력</h2><span class="column-caption">AUDIT TRAIL</span></div><div id="admin-detail" aria-live="polite"><div class="empty-detail"><span aria-hidden="true">◎</span><h3>주문을 선택해 주세요</h3><p>왼쪽 목록에서 주문을 고르면 항목별 상태와 시도 이력이 표시됩니다.</p></div></div></div></div>
+        <div class="workspace-grid"><div class="list-column"><div class="column-heading"><h2>전체 주문</h2><span id="admin-count" class="count"></span></div><div id="admin-orders" class="order-list" aria-live="polite"></div></div><div class="detail-column"><div class="column-heading"><h2>주문 상세 · 시도 이력</h2><span class="column-caption">시도 이력</span></div><div id="admin-detail" aria-live="polite"><div class="empty-detail"><span aria-hidden="true">◎</span><h3>주문을 선택해 주세요</h3><p>목록에서 주문을 고르면 항목별 상태와 시도 이력이 표시됩니다.</p></div></div></div></div>
       </section>
     </main>
     <footer class="site-footer"><span>© SCOREPDF / TECHNICAL DEMO</span><span>합성 데이터로 검증하는 악보 전달 흐름</span></footer>

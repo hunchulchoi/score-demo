@@ -283,7 +283,7 @@ class SecurityRegressionTest {
                 // 거부 코드는 서버 enum — textContent 전용 위치에서만 사용
                 "DECISION_LABEL[code] || code",
                 // esc()로 이미 조립된 로컬 HTML 조각
-                "copy", "ent", "table", "rows", "copyRows",
+                "copy", "ent", "table", "rows", "copyRows", "actionHtml",
                 // 현재 UI의 숫자·불리언·고정 문구 및 esc/badge를 거친 조립 HTML
                 "statusTone(value)", "admin ? `${esc(order.buyerId)",
                 "badge(order.status)", "admin ? `구매자 ${esc(order.buyerId)",

@@ -5,32 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2b2b2e">
   <meta name="description" content="SCOREPDF Cafe24 관리자 데모 현황. 로그인 없이 연결 상태와 합성 상품을 확인합니다.">
-  <title>Cafe24 관리자 데모 — SCOREPDF</title>
+  <title>Cafe24 연동 현황 — SCOREPDF</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
-  <style>
-    .cafe24-page{width:min(100% - 72px,1100px);margin:0 auto;padding:64px 0 100px;flex:1}
-    .cafe24-top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:36px}
-    .cafe24-kicker{font-size:12px;font-weight:800;letter-spacing:.16em;color:#9a641d;text-transform:uppercase}
-    .cafe24-public{border:1px solid #e1d7bf;border-radius:999px;padding:8px 13px;background:#fff4df;color:#805113;font-size:12px;font-weight:700}
-    .cafe24-page h1{font-size:clamp(36px,5vw,62px);line-height:1.12;letter-spacing:-.055em;margin:0 0 18px}
-    .cafe24-intro{color:var(--muted);font-size:16px;line-height:1.75;max-width:680px;margin:0 0 40px}
-    .cafe24-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:44px}
-    .cafe24-stat{background:#fff;border:1px solid var(--line);border-radius:18px;padding:28px;box-shadow:0 12px 32px rgba(43,43,46,.04)}
-    .cafe24-stat span{display:block;color:var(--muted);font-size:13px;margin-bottom:15px}
-    .cafe24-stat strong{font-size:27px;letter-spacing:-.04em}
-    .cafe24-stat p{margin:12px 0 0;color:var(--muted);font-size:13px;line-height:1.55}
-    .cafe24-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid var(--line);padding-bottom:17px;margin-bottom:18px}
-    .cafe24-section-head h2{font-size:22px;letter-spacing:-.035em;margin:0}
-    .cafe24-section-head span{font-size:12px;color:var(--muted)}
-    .cafe24-product-list{display:grid;gap:12px}
-    .cafe24-product{display:flex;justify-content:space-between;align-items:center;gap:20px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px 24px}
-    .cafe24-product h3{font-size:17px;margin:0 0 6px}.cafe24-product p{font-size:12px;color:var(--muted);margin:0}
-    .cafe24-product em{font-style:normal;font-size:12px;font-weight:700;color:#805113;background:#fff4df;border-radius:999px;padding:8px 11px;white-space:nowrap}
-    .cafe24-empty{padding:28px;background:#fff;border:1px dashed var(--line);border-radius:14px;color:var(--muted);line-height:1.65}
-    .cafe24-note{margin-top:28px;color:var(--muted);font-size:13px;line-height:1.7}
-    @media(max-width:700px){.cafe24-page{width:min(100% - 36px,1100px);padding:42px 0 70px}.cafe24-stats{grid-template-columns:1fr}.cafe24-product{align-items:flex-start;flex-direction:column}.cafe24-top{align-items:flex-start;flex-direction:column}}
-  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -38,11 +15,15 @@
       <a class="brand" href="/" aria-label="SCOREPDF 홈"><img src="/logo.svg" alt="SCOREPDF" width="280" height="64"></a>
       <a href="/" class="demo-overview-link">데모 홈으로 <span aria-hidden="true">↗</span></a>
     </header>
-    <div class="demo-note" role="note"><span class="demo-note-label">DEMO</span><span>이 페이지는 로그인 없이 보는 <strong>읽기 전용 Cafe24 관리자 데모</strong>입니다. 합성 상품만 표시합니다.</span></div>
+    <div class="demo-note" role="note"><span class="demo-note-label">DEMO</span><span>합성 데이터 데모 · 실제 결제와 출판사 파일을 사용하지 않습니다.</span></div>
     <main class="cafe24-page">
       <div class="cafe24-top"><span class="cafe24-kicker">Integration overview / Cafe24</span><span class="cafe24-public">공개 조회 화면</span></div>
-      <h1>Cafe24 관리자 데모<br>연동 현황</h1>
-      <p class="cafe24-intro">현재 연결 상태와 합성 악보 상품의 준비 현황을 확인하세요. 실제 상품 등록이나 연결 변경은 이 화면에서 실행되지 않습니다.</p>
+      <h1>Cafe24 연동 현황</h1>
+      <p class="cafe24-intro">저장된 연결 정보와 합성 상품의 동기화 기록을 조회합니다. 실제 상품 등록이나 연결 변경은 이 화면에서 실행되지 않습니다.</p>
+      <div class="cafe24-actions-bar">
+        <button id="cafe24-refresh-btn" type="button" class="cafe24-refresh">다시 조회</button>
+        <span id="cafe24-refreshed-at" class="cafe24-refreshed-at" aria-live="polite"></span>
+      </div>
       <section class="cafe24-stats" aria-label="Cafe24 연동 요약">
         <div class="cafe24-stat"><span>연결 상태</span><strong id="cafe24-status" aria-live="polite">조회 중</strong><p id="cafe24-status-help">Cafe24 연결 정보를 불러오고 있습니다.</p></div>
         <div class="cafe24-stat"><span>합성 상품</span><strong id="cafe24-count" aria-live="polite">—</strong><p>상품 등록 전에도 데모 원본의 준비 현황을 볼 수 있습니다.</p></div>
@@ -51,7 +32,7 @@
         <div class="cafe24-section-head"><h2 id="cafe24-products-title">합성 상품</h2><span>카페24 동기화 상태</span></div>
         <div id="cafe24-products" class="cafe24-product-list" aria-live="polite"><div class="cafe24-empty">상품 정보를 불러오고 있습니다.</div></div>
       </section>
-      <p class="cafe24-note">실제 Cafe24 주문·결제·환불 연동은 아직 데모에 연결되지 않았습니다. 이 화면은 조회만 제공합니다.</p>
+      <p class="cafe24-note">실제 Cafe24 주문·결제·환불 자동 연결은 이 화면의 검증 범위에 포함되지 않습니다. 이 화면은 조회만 제공합니다.</p>
     </main>
     <footer class="site-footer"><span>© SCOREPDF / TECHNICAL DEMO</span><span>합성 데이터로 검증하는 Cafe24 연동 현황</span></footer>
   </div>
