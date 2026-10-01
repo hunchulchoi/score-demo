@@ -22,6 +22,10 @@
 | letter-size.pdf | Letter 크기 |
 | mixed-sizes.pdf | 페이지마다 다른 크기(2p 가로) |
 
+각 페이지 푸터의 `anchor=...` 마커는 워터마크가 실제로 놓일 시각 앵커 위치를
+표시한다(footer-center→중앙, footer-right→우측, 회전 페이지도 시각 푸터 기준).
+(2026-10-01 수정 — 기존에는 모든 샘플이 좌하단 고정이라 선언 앵커와 불일치)
+
 ## 멱등성·일관성
 
 - 객체: `headObject`로 존재 확인 → `x-amz-meta-sha256` 메타데이터가 manifest sha와 같으면 스킵, 다르면(또는 메타데이터 없으면) 실패 — 조용한 불일치 방지
@@ -34,6 +38,7 @@
 - `SampleManifestTest` (4건): 5~10종·productId/objectKey 유니크·objectKey 개인정보 무 포함, 단일/다중/회전/가로/Letter/혼합크기/footer-right 변형, 이미지 XObject 실존, manifest sha256·페이지·크기·회전 = PDF 실측 일치
 - `SeedServiceTest` (Testcontainers + 상태 추적 S3 mock, 7건): 첫 시드·재시드 멱등, manifest 불일치 abort, 기존 객체/asset 불일치 실패, 객체만 있을 때 비대칭 복구, putObject 실패 전파+부분 상태, headObject non-404 전파, 샘플 파일 누락 실패
 - `SamplePdfGeneratorTest` (1건): 임시 디렉토리에 신선 생성 후 PDF 유효성(혼합 크기·회전·이미지) 검증
+- `SampleAnchorMarkerTest` (7건, 2026-10-01 추가): 모든 페이지의 `anchor=` 마커가 시각 푸터의 선언 앵커 위치에 있는지 회전 보정 좌표(dirAdj)로 검증
 - 원격 dev 인프라 실증: 기동 로그 `seed 완료: 업로드 7, asset 신규 7` → 재기동 시 `스킵 7, asset 신규 0`. asset 테이블 7행, 버킷에 `originals/*.pdf` 7개, 익명 GET/LIST 403
 
 ## 한계
