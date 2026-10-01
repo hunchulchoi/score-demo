@@ -169,6 +169,13 @@ let loginInFlight = false;
 const inflightDownloads = new Set();
 const dlKey = (orderId, itemId) => `${orderId}:${itemId}`;
 
+// 뒤로가기 방어: 앱 진입(boot 성공) 시 히스토리를 쌓고, pop되면 세션이 살아 있는
+// 동안 다시 밀어넣는다 — 뒤로가기가 앱 바깥(빈 화면)으로 나가지 않게.
+// 로그인 화면(미인증)에서는 건드리지 않아 뒤로가기가 정상 동작한다.
+addEventListener('popstate', () => {
+  if (loggedIn) history.pushState({ scorepdf: 'app' }, '');
+});
+
 async function signIn(username, password, button) {
   if (loginInFlight) return { ok: false, reason: 'busy' };
   loginInFlight = true;
@@ -233,6 +240,7 @@ async function boot() {
   loggedIn = true;
   sessionExpired = false;
   sessionEpoch++; // 새 로그인 세대 — 이전 세대 요청은 전부 stale
+  history.pushState({ scorepdf: 'app' }, ''); // 뒤로가기가 앱 안에 머물게
   $('login-error').textContent = '';
   $('login-view').hidden = true;
   const roles = me.body.roles || [];

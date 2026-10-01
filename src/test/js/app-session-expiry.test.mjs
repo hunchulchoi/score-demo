@@ -77,6 +77,8 @@ function makeHarness() {
       createElement: () => makeElement(),
       addEventListener() {},
     },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} },
     fetch: fetchStub,
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
     setTimeout,

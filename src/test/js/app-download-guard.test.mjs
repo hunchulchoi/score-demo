@@ -23,6 +23,8 @@ function load() {
   const calls = [];
   const ctx = {
     document: { getElementById: el, createElement: el, addEventListener() {} },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} },
     fetch: async (path) => {
       calls.push(path);
       let route = routes.get(path) ?? { status: 404, body: {} };

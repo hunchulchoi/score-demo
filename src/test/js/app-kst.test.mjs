@@ -29,6 +29,8 @@ function makeCtx() {
       createElement: el,
       addEventListener() {},
     },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} },
     fetch: () => Promise.resolve({ status: 401, json: () => Promise.resolve({}) }),
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
     setTimeout, clearTimeout, console,

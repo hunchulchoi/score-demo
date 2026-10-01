@@ -19,6 +19,8 @@ function load() {
   });
   const ctx = {
     document: { getElementById: el, createElement: el, addEventListener() {} },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} },
     fetch: async () => ({ status: 404, ok: false, json: async () => ({}) }),
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
     setTimeout, clearTimeout, console,
