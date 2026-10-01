@@ -38,7 +38,7 @@ docker compose -f compose.yaml -f compose.local.yaml up -d --build   # 완전 �
 | 4 | 승인 전 다운로드 | 403 | `ORDER_NOT_PAID` | `download_attempt`에 denied 1건 | — |
 | 5 | `payment.approved` | 200 | `result=applied`, `orderStatus=paid` | `orders='paid'`, `entitlement` active 생성 | — |
 | 6 | 구매자 주문 상세 | 200 | `status=paid`, `entitlement.status=active`, `remainingDownloads=5` | 위와 동일 | — |
-| 7 | 첫 다운로드 | 200 | `application/pdf`, `Content-Disposition: score-{item}.pdf`, 본문에 `TRC-XXXXXXXXXXXX | 구매일` | `download_count=1`, `watermarked_copy` ready | `copies/{uuid}` 생성 |
+| 7 | 첫 다운로드 | 200 | `application/pdf`, `Content-Disposition: filename*=UTF-8''{제목}_{traceId}_{날짜}_{시각}.pdf`(2026-10-01 변경, 당시 `score-{item}.pdf`), 본문에 `TRC-XXXXXXXXXXXX | 구매일` | `download_count=1`, `watermarked_copy` ready | `copies/{uuid}` 생성 |
 | 8 | 주문 상세 재조회 | 200 | `remainingDownloads=4` | `download_count=1` | — |
 | 9 | 구매자B 승인+다운로드 | 200 | 다른 `TRC-*` — A와 상이 | B entitlement active, count=1 | B 사본 생성 |
 | 10 | A→B 항목 다운로드(IDOR) | 404 | 빈 본문 | 변화 없음(카운트 미소비) | — |
