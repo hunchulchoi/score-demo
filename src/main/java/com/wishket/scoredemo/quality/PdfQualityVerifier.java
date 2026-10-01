@@ -17,7 +17,8 @@ import com.wishket.scoredemo.seed.SeedService;
 /**
  * M1-3: 워터마크 사본의 품질·무결성 자동 검증.
  *
- * <p>검증 항목: 사본 열림·비암호화, 페이지 수/크기/회전 보존, 페이지별 traceId 텍스트,
+ * <p>검증 항목: 사본 열림, 권한 정책(복사·추출·수정 차단, 인쇄 허용),
+ * 페이지 수/크기/회전 보존, 페이지별 traceId 텍스트,
  * 렌더 비교(푸터 밴드만 차이·본문 무차이). 실패는 예외가 아니라 결과의 failures에 모은다.
  * 시각적 가독성은 자동으로 판정하지 않는다 — 전/후 이미지의 사람 검수가 별도다.
  */
@@ -62,8 +63,16 @@ public class PdfQualityVerifier {
         }
 
         try (origDoc; stampDoc) {
-            if (stampDoc.isEncrypted()) {
-                failures.add("사본이 암호화되어 있음");
+            // 사본은 복사·추출·수정 차단 + 인쇄 허용의 권한 정책(암호화)이
+            // 걸려 있어야 한다 — 없거나 허용 범위가 맞지 않으면 실패
+            var ap = stampDoc.getCurrentAccessPermission();
+            if (!stampDoc.isEncrypted() || ap.canExtractContent()
+                    || ap.canExtractForAccessibility() || ap.canModify()
+                    || ap.canModifyAnnotations() || ap.canFillInForm()
+                    || ap.canAssembleDocument() || !ap.canPrint()
+                    || !ap.canPrintFaithful()) {
+                failures.add("사본 권한 정책 불일치(복사·추출·수정 차단, "
+                        + "인쇄 허용이어야 함)");
             }
             if (!origSha.equals(entry.sha256())) {
                 failures.add("원본 sha256 매니페스트 불일치");

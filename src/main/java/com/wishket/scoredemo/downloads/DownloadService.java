@@ -35,24 +35,26 @@ public class DownloadService {
 
     public record Decision(Kind kind, String code, Long entitlementId,
                            Integer remainingDownloads, Instant expiresAt,
-                           String objectKey) {
+                           String objectKey, String productId) {
         public enum Kind {ALLOWED, DENIED, NOT_FOUND}
 
         static Decision notFound() {
             return new Decision(Kind.NOT_FOUND, "NOT_FOUND", null, null, null,
-                    null);
+                    null, null);
         }
 
         static Decision denied(String code, Long entitlementId) {
             return new Decision(Kind.DENIED, code, entitlementId, null, null,
-                    null);
+                    null, null);
         }
     }
 
-    /** 판정 결과 + 허용 시 열린 객체 스트림. stream이 null이 아니면 호출자가 닫는다. */
+    /** 판정 결과 + 허용 시 열린 객체 스트림과 다운로드 파일명.
+     * stream이 null이 아니면 호출자가 닫는다. */
     public record OpenResult(Decision decision,
                              ResponseInputStream<GetObjectResponse> stream,
-                             Long contentLength) {}
+                             Long contentLength,
+                             DownloadFileName.Name fileName) {}
 
     private final JdbcTemplate jdbc;
     private final CopyService copies;
@@ -141,7 +143,8 @@ public class DownloadService {
         // 'allowed' 감사는 open()에서 조건부 UPDATE 성공 후에만 기록한다 —
         // 객체 없음·차감 경합으로 실제 전송이 거부된 요청이 허용으로 남지 않게
         return new Decision(Decision.Kind.ALLOWED, "ALLOWED", entId,
-                max - count, expiresAt, copy.objectKey());
+                max - count, expiresAt, copy.objectKey(),
+                (String) row.get("product_id"));
     }
 
     /**
@@ -154,7 +157,7 @@ public class DownloadService {
     public OpenResult open(long orderId, long orderItemId, String buyerId) {
         Decision d = evaluate(orderId, orderItemId, buyerId);
         if (d.kind() != Decision.Kind.ALLOWED) {
-            return new OpenResult(d, null, null);
+            return new OpenResult(d, null, null, null);
         }
         // 스트림을 먼저 연다 — 객체가 없으면 카운트를 소비하지 않고 거부
         ResponseInputStream<GetObjectResponse> obj;
@@ -166,13 +169,13 @@ public class DownloadService {
             log.warn("ready 사본의 객체 없음 order={} item={}",
                     orderId, orderItemId);
             return new OpenResult(denyDelivery(d.entitlementId(), "COPY_NOT_READY"),
-                    null, null);
+                    null, null, null);
         } catch (SdkException e) {
             // MinIO/S3 장애 — 500 대신 거부 코드로 응답, 카운트 미소비
             log.warn("사본 객체 조회 실패 order={} item={}: {}",
                     orderId, orderItemId, e.getClass().getSimpleName());
             return new OpenResult(denyDelivery(d.entitlementId(), "STORAGE_ERROR"),
-                    null, null);
+                    null, null, null);
         }
         // 조건부 차감 — 권한 상태·횟수·만료와 주문 상태를 같은 UPDATE에서
         // 재확인해 판정↔차감 사이의 환불/취소·만료 경합을 막는다.
@@ -204,12 +207,15 @@ public class DownloadService {
                 // 상태가 즉시 원복된 드문 경합 — 열린 스트림 없이 허용하지 않는다
                 fresh = denyDelivery(d.entitlementId(), "DOWNLOAD_LIMIT_EXCEEDED");
             }
-            return new OpenResult(fresh, null, null);
+            return new OpenResult(fresh, null, null, null);
         }
         // 차감 성공 = 응답 시작 — 이제야 'allowed' 감사를 기록한다
         jdbc.update("INSERT INTO download_attempt(entitlement_id, decision, reason) "
                 + "VALUES (?, 'allowed', NULL)", d.entitlementId());
-        return new OpenResult(d, obj, obj.response().contentLength());
+        return new OpenResult(d, obj, obj.response().contentLength(),
+                    DownloadFileName.of(d.productId(),
+                            CopyService.traceIdFor(orderItemId),
+                            Instant.now(clock)));
     }
 
     /**

@@ -462,7 +462,9 @@ class AuthzIntegrationTest {
         assertThat(ok.getHeaders().getFirst("X-Content-Type-Options"))
                 .isEqualTo("nosniff");
         assertThat(ok.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
-                .contains("attachment").contains("score-" + itemA + ".pdf");
+                .contains("attachment").contains("filename*=UTF-8''")
+                .contains(com.wishket.scoredemo.copies.CopyService
+                        .traceIdFor(itemA));
         assertThat(ok.getBody()).isEqualTo(pdf);
         // Range 미지원 — 206도, Accept-Ranges 광고도 아닌 전체 200 응답
         assertThat(ok.getHeaders().getFirst(HttpHeaders.ACCEPT_RANGES)).isNull();

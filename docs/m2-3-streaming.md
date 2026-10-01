@@ -25,8 +25,15 @@
    거부된 요청은 `denied` + 사유만 남는다
 
 응답 헤더: `Content-Type: application/pdf`, `Content-Length`(S3 메타),
-`Cache-Control: no-store, private`, `Content-Disposition: attachment;
-filename="score-{itemId}.pdf"`(안전한 ASCII·PII 없음), `X-Content-Type-Options: nosniff`.
+`Cache-Control: no-store, private`, `X-Content-Type-Options: nosniff`.
+
+`Content-Disposition`(2026-10-01 변경): `attachment; filename="{productId}_
+{traceId}_{날짜}_{시각}.pdf"; filename*=UTF-8''{제목}_{traceId}_{날짜}_{시각}.pdf"`.
+제목은 카탈로그 표시명(`DownloadFileName.TITLES`, 미등록 시 productId), 시각은
+다운로드 시점 KST(`yyyy-MM-dd_HH-mm-ss`). traceId는 사본 워터마크·QR과 같은
+값이라 유출 파일명만으로 주문 항목을 역추적할 수 있다. 프론트(`app.js`)는
+fetch→blob 저장이라 서버 헤더가 자동 적용되지 않아 `filename*`을 직접 파싱해
+`a.download`에 쓴다.
 
 ## 카운트/중단/재시도 정책(명시)
 
@@ -43,11 +50,16 @@ filename="score-{itemId}.pdf"`(안전한 ASCII·PII 없음), `X-Content-Type-Opt
 ## 구현
 
 - `DownloadService.open(orderId, itemId, buyerId)` — 판정 → S3 스트림 열기 →
-  조건부 UPDATE 차감 → `OpenResult(stream, contentLength)`. 스트림은 호출자가 닫는다.
+  조건부 UPDATE 차감 → `OpenResult(stream, contentLength, fileName)`.
+  스트림은 호출자가 닫는다.
+- `DownloadFileName` — 파일명 규칙(`제목_traceId_날짜_시각`)과 RFC 5987
+  인코딩(ASCII fallback + UTF-8 filename*)·제목 sanitize(금지 문자 제거,
+  60자 상한).
 - `DownloadController` — `HttpServletResponse`에 직접 스트리밍
   (`StreamingResponseBody`는 `ResponseEntity<?>` 혼용 시 컨버터 미선택 문제로 기피).
   클라이언트 중단 IOException은 debug 로그로 흡수.
-- `Decision`에 `objectKey` 필드 추가 — 판정에서 확보한 사본 키를 스트리밍에 전달.
+- `Decision`에 `objectKey`·`productId` 필드 — 판정에서 확보한 사본 키와
+  파일명용 상품 식별자를 스트리밍에 전달.
 
 ## 테스트/증빙
 

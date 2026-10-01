@@ -314,7 +314,10 @@ public class CopyService {
             s3.putObject(PutObjectRequest.builder()
                             .bucket(props.bucketCopies()).key(key)
                             .contentType("application/pdf")
-                            .metadata(Map.of("sha256", sha)).build(),
+                            // wm-protected 마커: 권한 정책 없는 구버전 사본은
+                            // usable() 검사에서 걸러져 재생성으로 수렴한다
+                            .metadata(Map.of("sha256", sha,
+                                    "wm-protected", "v1")).build(),
                     RequestBody.fromBytes(stamped));
             // 검증 성공 시에만 사용 가능 상태로 확정
             var head = s3.headObject(HeadObjectRequest.builder()
@@ -421,8 +424,12 @@ public class CopyService {
         try {
             var head = s3.headObject(HeadObjectRequest.builder()
                     .bucket(props.bucketCopies()).key(copy.objectKey()).build());
-            String remote = head.metadata() != null ? head.metadata().get("sha256") : null;
-            return copy.checksum().equals(remote);
+            var meta = head.metadata();
+            String remote = meta != null ? meta.get("sha256") : null;
+            // 권한 정책(복사·추출·수정 차단)이 없는 구버전 사본은 재생성 대상
+            boolean protectedCopy = meta != null
+                    && "v1".equals(meta.get("wm-protected"));
+            return copy.checksum().equals(remote) && protectedCopy;
         } catch (NoSuchKeyException e) {
             return false;
         } catch (S3Exception e) {

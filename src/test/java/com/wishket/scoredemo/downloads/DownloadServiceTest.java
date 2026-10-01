@@ -255,6 +255,27 @@ class DownloadServiceTest {
     }
 
     @Test
+    void allowedDownloadCarriesTitleIdTimestampFileName() throws Exception {
+        long[] o = orderWithItem("buyer-a", "paid");
+        entitlement(o[1], "active", null, 5, 0);
+        readyCopy();
+
+        var result = service.open(o[0], o[1], "buyer-a");
+
+        assertThat(result.decision().kind()).isEqualTo(Kind.ALLOWED);
+        var name = result.fileName();
+        // {제목}_{traceId}_{날짜}_{시각}.pdf — CLOCK 고정값의 KST 시각
+        // 알 수 없는 상품(prod-t-N)은 productId가 제목 대신 쓰인다
+        assertThat(name.utf8()).matches("prod-t-\\d+_TRC-[0-9A-F]{12}"
+                + "_2026-09-23_21-00-00\\.pdf");
+        assertThat(name.contentDisposition())
+                .contains("attachment")
+                .contains("filename=\"" + name.ascii() + "\"")
+                .contains("filename*=UTF-8''");
+        result.stream().close();
+    }
+
+    @Test
     void expiryBoundaryConfigurableToInclusive() {
         var inclusive = new DownloadProperties();
         inclusive.setExpiryInclusive(true);

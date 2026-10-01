@@ -72,10 +72,10 @@ class CopyServiceTest {
     static JdbcTemplate jdbc;
     static final AtomicInteger seq = new AtomicInteger();
 
-    /** 가짜 S3: "bucket/key" → 바이트+sha256 메타데이터 */
+    /** 가짜 S3: "bucket/key" → 바이트+사용자 메타데이터(sha256 등) */
     S3Client s3 = mock(S3Client.class);
     Map<String, byte[]> objects;
-    Map<String, String> metas;
+    Map<String, Map<String, String>> metas;
 
     CopyService service;
 
@@ -116,7 +116,7 @@ class CopyServiceTest {
             }
             return HeadObjectResponse.builder()
                     .contentLength((long) objects.get(k).length)
-                    .metadata(Map.of("sha256", metas.getOrDefault(k, ""))).build();
+                    .metadata(metas.getOrDefault(k, Map.of())).build();
         });
         when(s3.deleteObject(any(DeleteObjectRequest.class))).thenAnswer(inv -> {
             var req = (DeleteObjectRequest) inv.getArgument(0);
@@ -140,7 +140,8 @@ class CopyServiceTest {
                     } catch (IOException e) {
                         throw new UncheckedIOException(e);
                     }
-                    metas.put(req.bucket() + "/" + req.key(), req.metadata().get("sha256"));
+                    metas.put(req.bucket() + "/" + req.key(),
+                            new java.util.HashMap<>(req.metadata()));
                     return PutObjectResponse.builder().build();
                 });
     }
@@ -167,7 +168,8 @@ class CopyServiceTest {
     /** 임의 바이트를 원본으로 하는 주문+자산을 심는다(손상 입력 시나리오용). */
     private long seedOrderItemWithBytes(String productId, String objectKey, byte[] pdf) {
         objects.put(ORIGINALS + "/" + objectKey, pdf);
-        metas.put(ORIGINALS + "/" + objectKey, SeedService.sha256(pdf));
+        metas.put(ORIGINALS + "/" + objectKey,
+                Map.of("sha256", SeedService.sha256(pdf)));
         jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
                         + "VALUES (?, ?, 1, ?)",
                 productId, objectKey, SeedService.sha256(pdf));
@@ -223,6 +225,30 @@ class CopyServiceTest {
     }
 
     @Test
+    void readyCopyWithoutProtectionMarkerIsRegenerated() throws IOException {
+        long itemId = seedOrderItem("prod-score-001", "etude-single.pdf");
+        CopyService.Copy first = service.getOrCreate(itemId);
+        String firstKey = COPIES + "/" + first.objectKey();
+        // 구버전 사본 시뮬레이션 — 권한 정책 마커만 없는 정상 체크섬 객체
+        metas.put(firstKey,
+                Map.of("sha256", metas.get(firstKey).get("sha256")));
+
+        CopyService.Copy next = service.getOrCreate(itemId);
+
+        assertThat(next.objectKey()).isNotEqualTo(first.objectKey());
+        assertThat(objects.get(firstKey)).as("구 사본 객체 정리").isNull();
+        assertThat(metas.get(COPIES + "/" + next.objectKey()))
+                .containsEntry("wm-protected", "v1");
+        // 재생성 사본도 권한 정책이 실제로 걸려 있다
+        try (PDDocument doc = Loader.loadPDF(
+                objects.get(COPIES + "/" + next.objectKey()))) {
+            assertThat(doc.isEncrypted()).isTrue();
+            assertThat(doc.getCurrentAccessPermission().canExtractContent())
+                    .isFalse();
+        }
+    }
+
+    @Test
     void concurrentRequestsProduceExactlyOneCopy() throws Exception {
         long itemId = seedOrderItem("prod-score-002", "sonata-multi.pdf");
         int n = 8;
@@ -262,7 +288,8 @@ class CopyServiceTest {
         byte[] v2pdf = sample("letter-size.pdf");
         String v2Key = "originals/etude-single-v2.pdf";
         objects.put(ORIGINALS + "/" + v2Key, v2pdf);
-        metas.put(ORIGINALS + "/" + v2Key, SeedService.sha256(v2pdf));
+        metas.put(ORIGINALS + "/" + v2Key,
+                Map.of("sha256", SeedService.sha256(v2pdf)));
         jdbc.update("INSERT INTO asset(product_id, original_key, version, checksum) "
                 + "VALUES ('prod-score-001', ?, 2, ?)", v2Key, SeedService.sha256(v2pdf));
 
@@ -355,7 +382,8 @@ class CopyServiceTest {
         CopyService.Copy first = service.getOrCreate(itemId);
         // 객체는 있지만 체크섬이 다른 상태(교체/손상)
         objects.put(COPIES + "/" + first.objectKey(), "corrupted".getBytes());
-        metas.put(COPIES + "/" + first.objectKey(), "deadbeef");
+        metas.put(COPIES + "/" + first.objectKey(),
+                Map.of("sha256", "deadbeef", "wm-protected", "v1"));
 
         CopyService.Copy recovered = service.getOrCreate(itemId);
 
@@ -510,7 +538,8 @@ class CopyServiceTest {
                     var body = (RequestBody) inv.getArgument(1);
                     objects.put(req.bucket() + "/" + req.key(),
                             body.contentStreamProvider().newStream().readAllBytes());
-                    metas.put(req.bucket() + "/" + req.key(), req.metadata().get("sha256"));
+                    metas.put(req.bucket() + "/" + req.key(),
+                            new java.util.HashMap<>(req.metadata()));
                     return PutObjectResponse.builder().build();
                 });
 

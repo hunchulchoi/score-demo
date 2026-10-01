@@ -287,6 +287,21 @@ async function loadBuyerOrder(orderId, feedback) {
     }
   } catch (_) { if (request === buyerDetailRequest) box.innerHTML = errorBox('연결에 실패했습니다. 다시 시도해 주세요.'); }
 }
+// 서버 Content-Disposition의 파일명을 쓴다: filename*(UTF-8·한글 제목) 우선,
+// filename(ASCII) 폴백, 둘 다 없거나 깨지면 score-{itemId}.pdf
+function downloadFileName(response, itemId) {
+  const cd = response.headers?.get?.('content-disposition') || '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (star) {
+    try { return decodeURIComponent(star[1].trim().replace(/^"|"$/g, '')); }
+    catch (_) { /* 깨진 인코딩 → 폴백 */ }
+  }
+  const quoted = /filename="([^"]+)"/i.exec(cd);
+  if (quoted) return quoted[1];
+  const bare = /filename=([^;]+)/i.exec(cd);
+  return bare ? bare[1].trim() : `score-${itemId}.pdf`;
+}
+
 async function download(orderId, itemId) {
   const slot = $(`dl-${itemId}`);
   const button = $('order-detail').querySelector(`[data-iid="${itemId}"]`);
@@ -305,7 +320,7 @@ async function download(orderId, itemId) {
     const blob = await response.blob();
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `score-${itemId}.pdf`;
+    link.download = downloadFileName(response, itemId);
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
     if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message: 'PDF 저장을 시작했습니다. 남은 횟수를 갱신했습니다.', ok: true });

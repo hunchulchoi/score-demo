@@ -165,7 +165,9 @@ class WatermarkServiceTest {
         assertThat(stamped).isNotEqualTo(original);
 
         try (PDDocument doc = Loader.loadPDF(stamped)) {
-            assertThat(doc.isEncrypted()).isFalse();
+            // 사본은 권한 제한(Standard Protection)이 걸린 암호화 문서다 —
+            // 빈 사용자 암호라 비밀번호 없이 열린다
+            assertThat(doc.isEncrypted()).isTrue();
             assertThat(doc.getNumberOfPages()).isEqualTo(entry.pageCount());
             for (int i = 0; i < entry.pageCount(); i++) {
                 var spec = entry.pages().get(i);
@@ -301,6 +303,28 @@ class WatermarkServiceTest {
             int first = squashed.indexOf(TRACE);
             assertThat(squashed.indexOf(TRACE, first + TRACE.length()))
                     .as("중앙 워터마크 traceId").isGreaterThan(first);
+        }
+    }
+
+    @Test
+    void stampedCopyRestrictsExtractAndModifyButKeepsPrint() throws IOException {
+        byte[] stamped = service.apply(read("etude-single.pdf"), TRACE, PURCHASED);
+
+        try (PDDocument doc = Loader.loadPDF(stamped)) {
+            var ap = doc.getCurrentAccessPermission();
+            assertThat(ap.isOwnerPermission()).isFalse();
+            // AES-256(V5/R6) 명시 — PDFBox 기본 40비트 RC4가 아니어야 한다
+            assertThat(doc.getEncryption().getLength()).isEqualTo(256);
+            assertThat(doc.getEncryption().getVersion()).isEqualTo(5);
+            // 복사·텍스트/이미지 추출·문서 수정·조립·폼/주석 변경 금지
+            assertThat(ap.canExtractContent()).isFalse();
+            assertThat(ap.canExtractForAccessibility()).isFalse();
+            assertThat(ap.canModify()).isFalse();
+            assertThat(ap.canModifyAnnotations()).isFalse();
+            assertThat(ap.canFillInForm()).isFalse();
+            assertThat(ap.canAssembleDocument()).isFalse();
+            // 인쇄는 허용 — 악보 출력이 정상 사용 경로다
+            assertThat(ap.canPrint()).isTrue();
         }
     }
 

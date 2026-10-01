@@ -42,11 +42,12 @@ public class DownloadController {
             case NOT_FOUND -> writeCode(res, 404, "NOT_FOUND");
             case DENIED -> writeCode(res, 403, r.decision().code());
             case ALLOWED -> {
-                // 파일명은 항목 식별자만 담은 안전한 ASCII — 개인정보·키 미포함
+                // 파일명: {제목}_{traceId}_{날짜}_{시각} — traceId는 사본
+                // 워터마크·QR과 동일해 유출 파일의 주문 항목 역추적이 된다
                 res.setContentType(MediaType.APPLICATION_PDF_VALUE);
                 res.setHeader(HttpHeaders.CACHE_CONTROL, "no-store, private");
                 res.setHeader(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"score-" + itemId + ".pdf\"");
+                        r.fileName().contentDisposition());
                 res.setHeader("X-Content-Type-Options", "nosniff");
                 if (r.contentLength() != null) {
                     res.setContentLengthLong(r.contentLength());

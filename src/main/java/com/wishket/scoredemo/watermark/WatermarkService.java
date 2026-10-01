@@ -99,6 +99,9 @@ public class WatermarkService {
                 stampCenter(doc, page, font, faint, traceId, centerWidth);
                 stampQr(doc, page, qrAlpha, qrImage);
             }
+            // 사본 권한 정책: 복사·텍스트/이미지 추출·수정·조립·폼/주석 변경 차단,
+            // 인쇄 허용(악보 출력이 정상 사용 경로다)
+            CopyProtection.apply(doc);
             var out = new ByteArrayOutputStream();
             doc.save(out);
             return out.toByteArray();

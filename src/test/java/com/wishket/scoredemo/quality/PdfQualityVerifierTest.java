@@ -21,6 +21,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import com.wishket.scoredemo.seed.SampleManifest;
 import com.wishket.scoredemo.seed.SampleManifest.Entry;
+import com.wishket.scoredemo.watermark.CopyProtection;
 import com.wishket.scoredemo.watermark.WatermarkService;
 
 /**
@@ -109,6 +110,7 @@ class PdfQualityVerifierTest {
         byte[] broken;
         try (PDDocument doc = Loader.loadPDF(stamped)) {
             doc.removePage(doc.getNumberOfPages() - 1);
+            CopyProtection.apply(doc); // 변조 후에도 권한 정책은 유지
             var baos = new java.io.ByteArrayOutputStream();
             doc.save(baos);
             broken = baos.toByteArray();
@@ -131,6 +133,59 @@ class PdfQualityVerifierTest {
                 verifier.verify(entry, original, stamped, TRACE);
 
         assertThat(result.ok()).isFalse();
+    }
+
+    @Test
+    void unprotectedCopyFailsPermissionCheck() throws IOException {
+        Entry entry = SampleManifest.load().entries().get(0);
+        byte[] original = read(entry.file());
+        byte[] stamped = watermark.apply(original, TRACE, PURCHASED, anchorOf(entry));
+
+        // 권한 정책을 벗긴 사본 — 추출·수정 차단이 없으면 검증 실패여야 한다
+        byte[] unprotected;
+        try (PDDocument doc = Loader.loadPDF(stamped)) {
+            doc.setAllSecurityToBeRemoved(true);
+            var baos = new java.io.ByteArrayOutputStream();
+            doc.save(baos);
+            unprotected = baos.toByteArray();
+        }
+
+        var result = verifier.verify(entry, original, unprotected, TRACE);
+        assertThat(result.ok()).isFalse();
+        assertThat(String.join("\n", result.failures())).contains("권한");
+    }
+
+    @Test
+    void copyAllowingFormFillFailsPermissionCheck() throws IOException {
+        Entry entry = SampleManifest.load().entries().get(0);
+        byte[] original = read(entry.file());
+        byte[] stamped = watermark.apply(original, TRACE, PURCHASED, anchorOf(entry));
+
+        // 추출·수정은 차단하지만 폼 입력이 허용된 불완전 정책의 사본
+        byte[] lax;
+        try (PDDocument doc = Loader.loadPDF(stamped)) {
+            var perms = new org.apache.pdfbox.pdmodel.encryption.AccessPermission();
+            perms.setCanPrint(true);
+            perms.setCanPrintFaithful(true);
+            perms.setCanExtractContent(false);
+            perms.setCanExtractForAccessibility(false);
+            perms.setCanModify(false);
+            perms.setCanModifyAnnotations(false);
+            perms.setCanAssembleDocument(false);
+            perms.setCanFillInForm(true); // 허용되어서는 안 되는 플래그
+            var policy = new org.apache.pdfbox.pdmodel.encryption
+                    .StandardProtectionPolicy("o", "", perms);
+            policy.setEncryptionKeyLength(256);
+            policy.setPreferAES(true);
+            doc.protect(policy);
+            var baos = new java.io.ByteArrayOutputStream();
+            doc.save(baos);
+            lax = baos.toByteArray();
+        }
+
+        var result = verifier.verify(entry, original, lax, TRACE);
+        assertThat(result.ok()).isFalse();
+        assertThat(String.join("\n", result.failures())).contains("권한");
     }
 
     @Test
@@ -172,6 +227,7 @@ class PdfQualityVerifierTest {
         byte[] tampered;
         try (PDDocument doc = Loader.loadPDF(stamped)) {
             doc.getPage(0).setRotation(90);
+            CopyProtection.apply(doc); // 변조 후에도 권한 정책은 유지
             var baos = new java.io.ByteArrayOutputStream();
             doc.save(baos);
             tampered = baos.toByteArray();
@@ -202,6 +258,7 @@ class PdfQualityVerifierTest {
                 cs.addRect(100, h * 0.5f, 200, 60);
                 cs.fill();
             }
+            CopyProtection.apply(doc); // 변조 후에도 권한 정책은 유지
             var baos = new java.io.ByteArrayOutputStream();
             doc.save(baos);
             tampered = baos.toByteArray();

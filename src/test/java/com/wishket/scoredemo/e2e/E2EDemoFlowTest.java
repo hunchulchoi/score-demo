@@ -276,7 +276,8 @@ class E2EDemoFlowTest {
         assertThat(new String(pdfA, 0, 5, StandardCharsets.US_ASCII))
                 .isEqualTo("%PDF-");
         assertThat(dlA.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
-                .contains("score-" + itemA + ".pdf");
+                .contains("filename*=UTF-8''")
+                .contains(CopyService.traceIdFor(itemA));
         String textA;
         try (var doc = Loader.loadPDF(pdfA)) {
             textA = new PDFTextStripper().getText(doc);
