@@ -18,6 +18,7 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.util.Matrix;
 
 import tools.jackson.databind.ObjectMapper;
 import com.wishket.scoredemo.seed.SampleManifest.Entry;
@@ -153,11 +154,29 @@ public final class SamplePdfGenerator {
                 }
             }
 
-            // 워터마크 앵커 표시 위치(푸터)에 기준선
+            // 워터마크 앵커 표시 위치(푸터)에 기준선 — 실제 워터마크가 놓이는
+            // 시각 푸터의 선언된 앵커 자리에 맞춘다(회전 페이지 포함)
+            String marker = "anchor=" + s.watermarkAnchor();
+            float markerWidth = BODY.getStringWidth(marker) / 1000f * 8;
+            int rotation = page.getRotation();
+            boolean swapped = rotation == 90 || rotation == 270;
+            float visualW = swapped ? h : w;
+            float mx = "footer-right".equals(s.watermarkAnchor())
+                    ? visualW - 16 - markerWidth
+                    : (visualW - markerWidth) / 2f;
+            switch (rotation) {
+                case 90 -> cs.transform(
+                        Matrix.getRotateInstance(Math.toRadians(90), w, 0));
+                case 180 -> cs.transform(
+                        Matrix.getRotateInstance(Math.toRadians(180), w, h));
+                case 270 -> cs.transform(
+                        Matrix.getRotateInstance(Math.toRadians(270), 0, h));
+                default -> { }
+            }
             cs.beginText();
             cs.setFont(BODY, 8);
-            cs.newLineAtOffset(50, 40);
-            cs.showText("anchor=" + s.watermarkAnchor());
+            cs.newLineAtOffset(mx, 40);
+            cs.showText(marker);
             cs.endText();
         }
     }

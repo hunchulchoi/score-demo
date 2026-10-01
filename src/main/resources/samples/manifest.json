@@ -3,7 +3,7 @@
   "file" : "etude-single.pdf",
   "objectKey" : "originals/etude-single.pdf",
   "version" : 1,
-  "sha256" : "d22362f977b75516aeaff400cf5e5e74397174e6eb8cde8d745f943b58dd6867",
+  "sha256" : "78b9d38826b4e50747e7602fc3cfbbef14d0b06ac8cef9042bdd95ea0afbc356",
   "pageCount" : 1,
   "pages" : [ {
     "width" : 595.275634765625,
@@ -17,7 +17,7 @@
   "file" : "sonata-multi.pdf",
   "objectKey" : "originals/sonata-multi.pdf",
   "version" : 1,
-  "sha256" : "270b8b70e82ca9da7bb1795be67f86027a6d97c524ec531121c01f3ede251e2f",
+  "sha256" : "884f1de7a4ae81f7225b9ea9b81bc5441a1bbc52a81646f6ea4eb202766d51a6",
   "pageCount" : 3,
   "pages" : [ {
     "width" : 595.275634765625,
@@ -39,7 +39,7 @@
   "file" : "march-landscape.pdf",
   "objectKey" : "originals/march-landscape.pdf",
   "version" : 1,
-  "sha256" : "c77e3624acf59fa755e8f86d05475c557e71a96f47886361bf7404bb62e18cc6",
+  "sha256" : "c9ebff1569697670286d68b42a74e73f9b0aa755e73ee10b72243fddaa6a0eb9",
   "pageCount" : 2,
   "pages" : [ {
     "width" : 841.8897705078125,
@@ -57,7 +57,7 @@
   "file" : "waltz-rotated.pdf",
   "objectKey" : "originals/waltz-rotated.pdf",
   "version" : 1,
-  "sha256" : "257767efbcb583c184b93dccc7260e5c11e1aeb5e83dfb580b0c6172fecdc387",
+  "sha256" : "ae4c5efab0700375ed14dac6991a76aefa8c4c9f7e0021d682db3644a6c2134a",
   "pageCount" : 2,
   "pages" : [ {
     "width" : 595.275634765625,
@@ -75,7 +75,7 @@
   "file" : "cover-with-image.pdf",
   "objectKey" : "originals/cover-with-image.pdf",
   "version" : 1,
-  "sha256" : "20e68f256fa1df02b968242a464ab48b0248d594ff958e27505e7a8bfad961e8",
+  "sha256" : "07e7902b3f761232ba5ffa84d05974c18aff3e6774c7979fd5027c21c43dea03",
   "pageCount" : 2,
   "pages" : [ {
     "width" : 595.275634765625,
@@ -93,7 +93,7 @@
   "file" : "letter-size.pdf",
   "objectKey" : "originals/letter-size.pdf",
   "version" : 1,
-  "sha256" : "12551973c51c5d674dc754da44e76e2ee706b8ba01a7b2c7656413c8d3918e2c",
+  "sha256" : "da5c54ba8b8eabbb96310ea3662414af505b9ec4797c0a73af6affb57171caf1",
   "pageCount" : 1,
   "pages" : [ {
     "width" : 612.0,
@@ -107,7 +107,7 @@
   "file" : "mixed-sizes.pdf",
   "objectKey" : "originals/mixed-sizes.pdf",
   "version" : 1,
-  "sha256" : "a82aa041570dd4e3e632273afb5f6b35430e2db511e36bbd411ff19e9e4f3ba0",
+  "sha256" : "0f3605382427663f0980808f4f4a931961c2ea3d1382be72242730619bf356e2",
   "pageCount" : 2,
   "pages" : [ {
     "width" : 595.275634765625,
