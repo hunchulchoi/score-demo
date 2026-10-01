@@ -165,6 +165,9 @@ const DEMO_CREDENTIALS = Object.freeze({
   'operator': 'operator-demo-pw',
 });
 let loginInFlight = false;
+// 항목별 진행 중 다운로드 — 리렌더로 버튼이 새로 만들어져도 중복 클릭을 막는다
+const inflightDownloads = new Set();
+const dlKey = (orderId, itemId) => `${orderId}:${itemId}`;
 
 async function signIn(username, password, button) {
   if (loginInFlight) return { ok: false, reason: 'busy' };
@@ -269,9 +272,10 @@ async function loadBuyerOrder(orderId, feedback) {
       const entitlement = item.entitlement;
       const rep = representativeStatus(order, entitlement, item.copyStatus);
       const remaining = entitlement ? `${entitlement.remainingDownloads} / ${entitlement.maxDownloads}회` : '권한 없음';
+      const busy = inflightDownloads.has(dlKey(orderId, item.id));
       const actionHtml = rep.allowed
-        ? `<button type="button" class="download-button" data-iid="${esc(item.id)}">PDF 다운로드 ↗</button><p class="status-help">${esc(rep.help)}</p>`
-        : `<p class="status-blocked-reason">${esc(rep.label)}</p><details class="rejection-inspection"><summary>데모 검증</summary><p class="rejection-help">이 요청은 서버에서 거부됩니다. 거부 시도 이력에 남을 수 있습니다.</p><button type="button" class="download-button secondary" data-iid="${esc(item.id)}">거부 결과 확인 ↗</button></details>`;
+        ? `<button type="button" class="download-button" data-iid="${esc(item.id)}"${busy ? ' disabled' : ''}>${busy ? 'PDF 준비 중…' : 'PDF 다운로드 ↗'}</button><p class="status-help">${esc(rep.help)}</p>`
+        : `<p class="status-blocked-reason">${esc(rep.label)}</p><details class="rejection-inspection"><summary>데모 검증</summary><p class="rejection-help">이 요청은 서버에서 거부됩니다. 거부 시도 이력에 남을 수 있습니다.</p><button type="button" class="download-button secondary" data-iid="${esc(item.id)}"${busy ? ' disabled' : ''}>${busy ? '확인 중…' : '거부 결과 확인 ↗'}</button></details>`;
       return `<article class="item-card"><div class="item-top"><div><p class="item-type">악보 #${esc(item.id)} · ${esc(item.productId)}</p><h4>${esc(scoreName(item.productId))}</h4></div><span class="status-badge ${esc(rep.tone)}">${esc(rep.label)}</span></div>
         <dl class="meta-grid"><div><dt>다운로드 권한</dt><dd>${entitlement ? badge(entitlementDisplayStatus(entitlement)) : '권한 없음'}</dd></div><div><dt>남은 횟수</dt><dd>${esc(remaining)}</dd></div>
         <div><dt>이용 기한</dt><dd>${esc(dateLabel(entitlement?.expiresAt))}</dd></div><div><dt>사본 상태</dt><dd>${esc(statusLabel(item.copyStatus))}</dd></div></dl>
@@ -303,11 +307,13 @@ function downloadFileName(response, itemId) {
 }
 
 async function download(orderId, itemId) {
+  const key = dlKey(orderId, itemId);
+  if (inflightDownloads.has(key)) return; // 진행 중 — 중복 클릭/리렌더 버튼 무시
+  inflightDownloads.add(key);
   const slot = $(`dl-${itemId}`);
   const button = $('order-detail').querySelector(`[data-iid="${itemId}"]`);
-  button.disabled = true;
-  button.textContent = 'PDF 준비 중…';
-  slot.textContent = 'PDF를 준비하고 있습니다.';
+  if (button) { button.disabled = true; button.textContent = 'PDF 준비 중…'; }
+  if (slot) slot.textContent = 'PDF를 준비하고 있습니다.';
   try {
     const response = await api(`/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/download`);
     if (response._stale || response.status === 401) return; // expireSession이 전환했다
@@ -325,10 +331,24 @@ async function download(orderId, itemId) {
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
     if (selectedBuyerOrder === String(orderId)) await loadBuyerOrder(orderId, { itemId, message: 'PDF 저장을 시작했습니다. 남은 횟수를 갱신했습니다.', ok: true });
   } catch (_) {
-    slot.textContent = '연결에 실패했습니다. 다시 시도해 주세요.';
-    slot.className = 'dl-result error';
-    button.disabled = false;
-    button.textContent = 'PDF 다운로드 ↗';
+    if (slot) {
+      slot.textContent = '연결에 실패했습니다. 다시 시도해 주세요.';
+      slot.className = 'dl-result error';
+    }
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'PDF 다운로드 ↗';
+    }
+  } finally {
+    inflightDownloads.delete(key);
+    // 리렌더된 현재 버튼도 복구한다 — 진행 중 렌더는 disabled로 그려진다
+    const current = $('order-detail')
+      ?.querySelector(`[data-iid="${itemId}"]`);
+    if (current && current.disabled) {
+      current.disabled = false;
+      current.textContent = current.classList.contains('secondary')
+        ? '거부 결과 확인 ↗' : 'PDF 다운로드 ↗';
+    }
   }
 }
 
