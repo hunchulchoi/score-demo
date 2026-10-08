@@ -3,13 +3,42 @@
 Portainer Git 스택으로 배포하는 설정. 로컬 개발용 `compose.yaml` /
 `compose.local.yaml`과는 별개로 `compose.deploy.yaml`을 사용한다.
 
+## 트래픽 경로 (2026-10-08 Cloudflare Tunnel 전환)
+
+```
+[브라우저] ──HTTPS──► [Cloudflare edge]
+                        │ CNAME → tunnel `pianist` (51dea0da-ca10-4671-87d4-f604f41f75bb)
+                        ▼
+                  [cloudflared 컨테이너 (host network)]
+                        │ ingress: score-demo.devfor.link → https://localhost:443 (noTLSVerify)
+                        ▼
+                  [Traefik v3 :443]
+                        │ Host(`score-demo.devfor.link`)
+                        │ crowdsec-bouncer + global-ratelimit + sablier-score-demo@file
+                        ▼
+                  [Sablier] — idle 1h 후 stop / 요청 시 wakeup
+                        ▼
+                  [score-demo-api-1 (Spring Boot :8080)]
+                        │ postgres_default, minio_default
+```
+
+### Cloudflare Tunnel
+
+- 호스트 `~/.cloudflared/config.yml` ingress에
+  `score-demo.devfor.link → https://localhost:443` (`noTLSVerify: true`) 등록
+- DNS 라우팅: `cloudflared tunnel route dns pianist score-demo.devfor.link`
+  → Cloudflare DNS에 CNAME 자동 생성
+- config 변경 후 `docker restart cloudflared`
+- TLS 종단은 Cloudflare edge. Traefik의 `websecure`+`letsencrypt` 라우트는
+  유지되지만 공개 트래픽은 터널 경유만 온다
+
 ## 구성
 
 - `compose.deploy.yaml` — api 서비스 1개 (Spring Boot, :8080)
 - Traefik 라우터 `score-demo` → `Host(score-demo.devfor.link)`, web+websecure,
   Let's Encrypt (`letsencrypt` resolver)
 - 미들웨어: `crowdsec-bouncer@file`, `global-ratelimit@file`,
-  `sablier-score-demo@file` (공유 `/home/choi/project/conf/traefik/dynamic.yml`에 등록됨)
+  `sablier-score-demo@file` (공유 `/home/choi/workspace/conf/traefik/dynamic.yml`에 등록됨)
 - Sablier 그룹 `score-demo` — idle 1h 후 stop, 요청 시 wakeup
 - 외부 네트워크: `traefik_default`, `postgres_default`, `minio_default`
   (모두 `${*_NETWORK}`로 오버라이드 가능)
@@ -71,6 +100,11 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 - `ForcePullImage=true`도 설정됨.
 - 검증: `v0.0.1` 태그 push → webhook 204 → pull → build → 재배포 →
   컨테이너 재생성·healthy·HTTPS 200 확인.
+- 재검증 (2026-10-08): `v0.1.0` 태그 push → Forgejo webhook → Portainer
+  git pull + Gradle 빌드 → `score-demo-api-1` 재생성 → healthy →
+  `https://score-demo.devfor.link/` 200 (SCOREPDF HTML). sablier 로그에
+  `instance added to group score-demo` / `instance is ready` 확인 —
+  첫 요청 시 wakeup → 자동 start 정상 동작.
 
 ### 운영 주의사항
 
